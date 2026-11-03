@@ -162,14 +162,11 @@ pub async fn fetch_provider_result(
         .fetch_status
         .then(|| fetch_provider_status(provider_id));
     let mut ctx = command.ctx.clone();
-    let account_projected = project_cli_account(provider_id, command.account.as_deref(), &mut ctx)?;
     let settings = Settings::load();
-    populate_api_region_from_settings(provider_id, &settings, &mut ctx);
+    let account_projected =
+        apply_stored_credentials(provider_id, command.account.as_deref(), &settings, &mut ctx)?;
     if !account_projected && command.account.is_none() && !command.all_accounts {
         populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
-    }
-    if !account_projected && ctx.api_key.is_none() {
-        ctx.api_key = resolve_cli_api_key(provider_id, command.account.as_deref())?;
     }
     let mut result = provider.fetch_usage(&ctx).await?;
     result.source_label.push_str(source_label_suffix);
@@ -179,6 +176,24 @@ pub async fn fetch_provider_result(
         None
     };
     Ok((result, status))
+}
+
+/// The token account and stored key a provider's fetch runs with. `usage` and
+/// `serve` `/usage` both call this, so a login saved by `config login` (Copilot)
+/// or an API key reaches the provider on either path. Returns whether a token
+/// account was projected into the context.
+pub(crate) fn apply_stored_credentials(
+    provider_id: ProviderId,
+    account_ref: Option<&str>,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) -> anyhow::Result<bool> {
+    let account_projected = project_cli_account(provider_id, account_ref, ctx)?;
+    populate_api_region_from_settings(provider_id, settings, ctx);
+    if !account_projected && ctx.api_key.is_none() {
+        ctx.api_key = resolve_cli_api_key(provider_id, account_ref)?;
+    }
+    Ok(account_projected)
 }
 
 pub(super) fn populate_saved_cookie(
