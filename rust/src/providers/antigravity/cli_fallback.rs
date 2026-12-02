@@ -248,6 +248,26 @@ fn contain_child(_child: &tokio::process::Child) -> Option<ProbeJob> {
     None
 }
 
+/// A signed-out `agy -p /usage` opens a Google sign-in in the browser. It
+/// starts `rundll32` for that, found over `PATH`, so an empty `rundll32.exe` in
+/// front of the report child's `PATH` makes the launch fail. Everything else the
+/// child starts is unaffected. Windows counterpart of steipete/CodexBar#4451.
+#[cfg(windows)]
+fn block_browser_launch(command: &mut AsyncCommand, working_dir: &Path) -> std::io::Result<()> {
+    let blocked = working_dir.join("no-browser");
+    std::fs::create_dir(&blocked)?;
+    std::fs::File::create(blocked.join("rundll32.exe"))?;
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        [blocked]
+            .into_iter()
+            .chain(std::env::split_paths(&inherited)),
+    )
+    .map_err(std::io::Error::other)?;
+    command.env("PATH", path);
+    Ok(())
+}
+
 async fn run_cli_command(
     binary: &Path,
     args: &[&str],
@@ -256,6 +276,11 @@ async fn run_cli_command(
 ) -> Result<Vec<u8>, LiveFailure> {
     let working_dir = PrivateWorkdir::create()?;
     let mut command = prepare_command(binary, args, working_dir.path());
+    // Without the block the report does not run at all.
+    #[cfg(windows)]
+    if args == USAGE_ARGS {
+        block_browser_launch(&mut command, working_dir.path()).map_err(|_| report_failed())?;
+    }
 
     let (mut child, _containment) = spawn_contained(&mut command)?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
@@ -776,5 +801,43 @@ mod tests {
         let guards =
             std::fs::read_to_string(dir.path().join("guards.txt")).expect("guard log written");
         assert_eq!(guards, "--version:true\r\n-p:true\r\n");
+    }
+
+    /// The fixture records `<first arg>|<size>|<path>` of the first `rundll32`
+    /// on its `PATH`: the report child must find the empty stand-in, the
+    /// version check the real one.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn only_the_print_child_cannot_launch_a_browser() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        std::fs::write(
+            dir.path().join("agy.cmd"),
+            "@echo off\r\nfor /f \"delims=\" %%i in ('where rundll32.exe') do (\r\n  (echo %~1^|%%~zi^|%%i)>> \"%~dp0starter.txt\"\r\n  goto :found\r\n)\r\n:found\r\nif \"%~1\"==\"--version\" echo 1.2.2\r\nexit /b 0\r\n",
+        )
+        .expect("agy fixture");
+        let binary = dir.path().join("agy.cmd");
+
+        agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+            .await
+            .expect("version fixture runs");
+        run_cli_command(
+            &binary,
+            &USAGE_ARGS,
+            FIXTURE_VERSION_TIMEOUT,
+            REPORT_TOO_LARGE,
+        )
+        .await
+        .expect("print fixture runs");
+
+        let log = std::fs::read_to_string(dir.path().join("starter.txt")).expect("starter log");
+        let starters: Vec<Vec<&str>> = log.lines().map(|line| line.split('|').collect()).collect();
+        assert_eq!(starters.len(), 2, "{log}");
+        assert_eq!(starters[0][0], "--version");
+        assert_ne!(starters[0][1], "0", "{log}");
+        assert_eq!(starters[1][..2], ["-p", "0"], "{log}");
+        assert!(
+            starters[1][2].ends_with(r"\no-browser\rundll32.exe"),
+            "{log}"
+        );
     }
 }
