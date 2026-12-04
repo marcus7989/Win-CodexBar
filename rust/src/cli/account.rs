@@ -146,11 +146,7 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
 }
 
 /// Replace the token of an existing account in place
-async fn update_account(
-    provider_name: &str,
-    account_ref: &str,
-    token: &str,
-) -> anyhow::Result<()> {
+async fn update_account(provider_name: &str, account_ref: &str, token: &str) -> anyhow::Result<()> {
     let (provider, store, mut data) = load_supported_accounts(provider_name)?;
     let label = replace_token(&mut data, account_ref, token)?;
     store.save_provider(provider, &data)?;

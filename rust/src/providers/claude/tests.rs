@@ -882,7 +882,10 @@ fn claude_code_answers_before_the_browser_unless_a_cookie_was_asked_for() {
     assert!(!claude_code_answers_first(&ctx(Some(" "), None), false));
     assert!(!claude_code_answers_first(&ctx(None, None), false));
     // A token account's cookie is its own account, whatever Claude Code holds.
-    assert!(!claude_code_answers_first(&ctx(None, Some("sessionKey=x")), true));
+    assert!(!claude_code_answers_first(
+        &ctx(None, Some("sessionKey=x")),
+        true
+    ));
 }
 
 #[test]

@@ -685,8 +685,7 @@ impl ClaudeProvider {
         // Without a "Current session" row (weekly-only plans) the first
         // percentage belongs to a weekly window, so there is no fallback
         // (upstream steipete/CodexBar#4914).
-        if session_percent.is_none() && !activity_stats && clean_lower.contains("current session")
-        {
+        if session_percent.is_none() && !activity_stats && clean_lower.contains("current session") {
             let all_percents: Vec<f64> = percent_matches(&clean).collect();
             if !all_percents.is_empty() {
                 session_percent = Some(all_percents[0]);
