@@ -159,3 +159,32 @@ async fn signed_out_browser_is_not_replaced_by_the_saved_session() {
     assert!(matches!(got.result, Err(ProviderError::AuthRequired)));
     personal.assert_async().await;
 }
+
+/// An added account whose cookie claude.ai rejects shows that error, not the
+/// numbers of the Claude Code login of this computer (a token in the context
+/// stands for that login, as in `claude_code_answers_first`).
+#[tokio::test]
+async fn rejected_cookie_of_an_added_account_never_falls_back_to_the_computer_login() {
+    use crate::core::Provider;
+    use crate::core::{FetchContext, SourceMode};
+
+    let mut server = Server::new_async().await;
+    let rejected = mock_response_expect(&mut server, "GET", "/organizations", 401, "", 1).await;
+    let mut provider = super::super::ClaudeProvider::new();
+    provider.web_fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        manual_cookie_header: Some("sessionKey=sk-rejected".to_string()),
+        api_key: Some("claude-code-login-token".to_string()),
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+
+    let result = provider.fetch_usage(&ctx).await;
+
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "{result:?}"
+    );
+    rejected.assert_async().await;
+}

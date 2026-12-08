@@ -417,6 +417,12 @@ impl Provider for ClaudeProvider {
         // Budget clock for the shell's per-provider timeout; see `cli_retry_timeout`.
         let started = Instant::now();
         match ctx.source_mode {
+            // An added account is its own claude.ai login: its cookie answers
+            // or its error shows, never the Claude Code login of this computer.
+            SourceMode::Auto if ctx.token_account_isolated => self
+                .fetch_via_web(ctx)
+                .await
+                .map(auto_precision::finish_auto_result),
             SourceMode::Auto => self
                 .fetch_via_auto(ctx, started)
                 .await
@@ -585,7 +591,9 @@ impl ClaudeProvider {
         // the stored cookie (usually an earlier browser import). The desktop
         // session replaces it so a desktop account switch is followed on the
         // next refresh; the Manual source never reaches this branch.
-        if desktop_cookies::selected(&crate::settings::Settings::load()) {
+        if !ctx.token_account_isolated
+            && desktop_cookies::selected(&crate::settings::Settings::load())
+        {
             tracing::debug!("Using the Claude desktop app cookie store");
             let cookie_header = desktop_cookies::session_cookie_header()?;
             return self
