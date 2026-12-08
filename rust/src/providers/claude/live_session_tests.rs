@@ -188,3 +188,45 @@ async fn rejected_cookie_of_an_added_account_never_falls_back_to_the_computer_lo
     );
     rejected.assert_async().await;
 }
+
+/// A Cloudflare challenge on an added account is reported without OAuth or
+/// sign-in wording, which VibeTV reads as "Sign in again".
+#[tokio::test]
+async fn cloudflare_challenge_of_an_added_account_has_no_sign_in_wording() {
+    use crate::core::{FetchContext, Provider, SourceMode};
+
+    let mut server = Server::new_async().await;
+    let blocked = server
+        .mock("GET", "/organizations")
+        .with_status(403)
+        .with_body("<title>Just a moment...</title>")
+        .expect(1)
+        .create_async()
+        .await;
+    let mut provider = super::super::ClaudeProvider::new();
+    provider.web_fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        manual_cookie_header: Some("sessionKey=sk-x".to_string()),
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+
+    let message = provider.fetch_usage(&ctx).await.unwrap_err().to_string();
+
+    let lower = message.to_ascii_lowercase();
+    assert!(lower.contains("cloudflare"), "{message}");
+    for word in [
+        "oauth",
+        "sign in",
+        "sign-in",
+        "login",
+        "authenticat",
+        "session",
+        "cookie",
+        "credential",
+    ] {
+        assert!(!lower.contains(word), "{word}: {message}");
+    }
+    blocked.assert_async().await;
+}

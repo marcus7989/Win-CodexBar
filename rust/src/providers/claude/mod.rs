@@ -144,6 +144,13 @@ pub const CLOUDFLARE_CHALLENGE_MESSAGE: &str = concat!(
     "(Usage credits balance will be unavailable), or try a different network."
 );
 
+/// The same challenge for an added account, which has no Claude Usage source
+/// to switch. No sign-in or OAuth wording: re-authenticating cannot help.
+pub const ISOLATED_CLOUDFLARE_CHALLENGE_MESSAGE: &str = concat!(
+    "claude.ai is blocking this request with a Cloudflare challenge, often caused by ",
+    "a VPN or datacenter network. Try again on a different network."
+);
+
 /// Page that signs the browser in to claude.ai, restoring the session the Web
 /// source reads (Issue #640 item 8).
 pub const CLAUDE_BROWSER_SIGN_IN_URL: &str = "https://claude.ai/login";
@@ -358,7 +365,9 @@ fn last_good_failure_policy_for_error(error: &str) -> LastGoodFailurePolicy {
     {
         return LastGoodFailurePolicy::Replace;
     }
-    if lower.contains(&CLOUDFLARE_CHALLENGE_MESSAGE.to_ascii_lowercase()) {
+    if lower.contains(&CLOUDFLARE_CHALLENGE_MESSAGE.to_ascii_lowercase())
+        || lower.contains(&ISOLATED_CLOUDFLARE_CHALLENGE_MESSAGE.to_ascii_lowercase())
+    {
         return LastGoodFailurePolicy::PreserveOnceThenSurface;
     }
     if lower.contains("parse error")
@@ -422,7 +431,13 @@ impl Provider for ClaudeProvider {
             SourceMode::Auto if ctx.token_account_isolated => self
                 .fetch_via_web(ctx)
                 .await
-                .map(auto_precision::finish_auto_result),
+                .map(auto_precision::finish_auto_result)
+                .map_err(|error| match error {
+                    ProviderError::Other(message) if message == CLOUDFLARE_CHALLENGE_MESSAGE => {
+                        ProviderError::Other(ISOLATED_CLOUDFLARE_CHALLENGE_MESSAGE.to_string())
+                    }
+                    error => error,
+                }),
             SourceMode::Auto => self
                 .fetch_via_auto(ctx, started)
                 .await
