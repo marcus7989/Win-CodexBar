@@ -434,6 +434,7 @@ async fn collect_claude_accounts(
         );
         let mut ctx = FetchContext {
             manual_cookie_header: Some(header),
+            token_account_isolated: true,
             ..FetchContext::default()
         };
         populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
