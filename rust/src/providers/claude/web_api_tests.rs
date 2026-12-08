@@ -801,3 +801,115 @@ async fn session_without_last_active_org_reads_the_chat_organization_from_the_or
     list.assert_async().await;
     account.assert_async().await;
 }
+
+const NO_WINDOWS: &str = r#"{"five_hour":null,"seven_day":null}"#;
+const TEAM_WINDOWS: &str = r#"{"five_hour":{"utilization":12.0,"resets_at":null},"seven_day":{"utilization":34.0,"resets_at":null}}"#;
+
+/// Usage percent of the session window `fetch_with_cookie_header` reads for a
+/// claude.ai login whose organization list and per-organization usage are mocked.
+async fn session_percent(
+    cookie: &str,
+    list: &str,
+    usage: &[(&str, &str)],
+) -> Result<f64, ProviderError> {
+    let mut server = mockito::Server::new_async().await;
+    crate::providers::test_support::mock_response(&mut server, "GET", "/organizations", 200, list)
+        .await;
+    for (org, body) in usage {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/usage").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    fetcher
+        .fetch_with_cookie_header(cookie)
+        .await
+        .map(|result| result.usage.primary.used_percent)
+}
+
+const FREE_AND_TEAM: &str = r#"[{"uuid": "free", "capabilities": ["chat"]},
+    {"uuid": "team", "capabilities": ["chat", "raven"]}]"#;
+
+#[tokio::test]
+async fn free_plus_team_login_reads_the_team_organization_with_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", NO_WINDOWS), ("team", TEAM_WINDOWS)],
+    )
+    .await
+    .unwrap();
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn free_only_login_keeps_the_free_organization_without_windows() {
+    let list = r#"[{"uuid": "free", "capabilities": ["chat"]}]"#;
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        list,
+        &[("free", NO_WINDOWS)],
+    )
+    .await
+    .unwrap();
+
+    assert!(got.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn team_only_login_reads_the_team_organization() {
+    let list = r#"[{"uuid": "team", "capabilities": ["chat", "raven"]}]"#;
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        list,
+        &[("team", TEAM_WINDOWS)],
+    )
+    .await
+    .unwrap();
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn team_listed_first_is_not_replaced() {
+    let list = r#"[{"uuid": "team", "capabilities": ["chat", "raven"]},
+        {"uuid": "free", "capabilities": ["chat"]}]"#;
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        list,
+        &[("team", TEAM_WINDOWS), ("free", NO_WINDOWS)],
+    )
+    .await
+    .unwrap();
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn last_active_org_cookie_is_not_overridden() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token; lastActiveOrg=free",
+        FREE_AND_TEAM,
+        &[("free", NO_WINDOWS), ("team", TEAM_WINDOWS)],
+    )
+    .await
+    .unwrap();
+
+    assert!(got.abs() < f64::EPSILON);
+}
+
+#[test]
+fn other_organizations_skip_the_chosen_and_api_only_ones() {
+    let list = orgs(
+        r#"[{"uuid": "free", "capabilities": ["chat"]},
+            {"uuid": "api", "capabilities": ["api"]},
+            {"uuid": "team", "capabilities": ["chat", "raven"]}]"#,
+    );
+    assert_eq!(super::other_organizations(list, "free"), vec!["team"]);
+}
