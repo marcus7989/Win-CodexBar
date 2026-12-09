@@ -48,11 +48,7 @@ impl Settings {
     }
 
     pub fn set_cookie_source(&mut self, id: ProviderId, source: impl Into<String>) {
-        let source = source.into();
-        if clears_saved_browser_cookie(id, &source) {
-            crate::browser::cookie_cache::CookieHeaderCache::clear(id);
-        }
-        self.provider_config_mut(id).cookie_source = Some(source);
+        self.provider_config_mut(id).cookie_source = Some(source.into());
     }
 
     /// Usage source for `id`, or the default `"auto"` if unset.
@@ -543,7 +539,14 @@ impl Settings {
 /// Switching Claude's cookie source to Off deletes the header saved from an
 /// earlier browser import, so no browser cookie stays behind. Manual keeps it
 /// (it stays usable until it expires); a header the user pasted is not part
-/// of that cache and is never touched.
+/// of that cache and is never touched. Called by the Settings window after it
+/// saved the choice, not by `set_cookie_source`, which tests call freely.
+pub fn forget_saved_browser_cookie(id: ProviderId, source: &str) {
+    if clears_saved_browser_cookie(id, source) {
+        crate::browser::cookie_cache::CookieHeaderCache::clear(id);
+    }
+}
+
 fn clears_saved_browser_cookie(id: ProviderId, source: &str) -> bool {
     id == ProviderId::Claude && source.trim().eq_ignore_ascii_case("off")
 }
