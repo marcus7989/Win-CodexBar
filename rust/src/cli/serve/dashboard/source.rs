@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::core::{
     CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, TokenAccount,
-    TokenAccountSupport, build_fetch_context, instantiate_provider,
+    TokenAccountSupport, apply_cookie_off, build_fetch_context, instantiate_provider,
     token_account_session_is_passive,
 };
 use crate::cost_scanner::{self, CostScanner};
@@ -155,6 +155,7 @@ impl SnapshotProducer {
                     let ctx = settings_ctx.unwrap_or_else(|| {
                         let mut ctx = FetchContext::default();
                         populate_api_region_from_settings(provider_id, &settings, &mut ctx);
+                        apply_cookie_off(provider_id, &settings, &mut ctx);
                         ctx
                     });
                     set.spawn(async move {

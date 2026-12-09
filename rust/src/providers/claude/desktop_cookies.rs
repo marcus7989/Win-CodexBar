@@ -21,14 +21,7 @@ pub(super) const NO_DESKTOP_SESSION_MESSAGE: &str = "No readable Claude desktop 
 
 /// Whether this refresh should read the desktop app instead of browsers.
 pub(super) fn selected(settings: &Settings) -> bool {
-    settings.claude_desktop_cookies_enabled()
-        && matches!(
-            settings
-                .claude_cookie_source()
-                .to_ascii_lowercase()
-                .as_str(),
-            "auto" | "browser" | "web"
-        )
+    settings.claude_desktop_cookies_enabled() && super::web_api::browser_cookies_selected(settings)
 }
 
 /// The `Cookie` header for the desktop app's claude.ai session.

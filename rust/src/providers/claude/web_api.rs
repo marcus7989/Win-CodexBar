@@ -402,7 +402,11 @@ impl ClaudeWebApiFetcher {
         ];
 
         use crate::browser::cookie_cache::CookieHeaderCache;
-        let mut sessions = crate::providers::unscoped_browser_cookie_sessions(&domains);
+        let mut sessions = browser_sessions(
+            &crate::settings::Settings::load(),
+            crate::browser::session_scan::SystemCookieStore,
+            &domains,
+        );
         let cached = CookieHeaderCache::load(crate::core::ProviderId::Claude)
             .map(|entry| entry.cookie_header);
         self.fetch_live_session_first(
@@ -1007,9 +1011,41 @@ fn append_web_extra_windows(
     }
 }
 
+/// Browsers are read only under the automatic cookie source. `manual` (the
+/// engine default) and `off` never read one, whichever command or serve row
+/// asks: the pasted header, the token account and Claude Code's login are the
+/// ways in then.
+pub(super) fn browser_cookies_selected(settings: &crate::settings::Settings) -> bool {
+    matches!(
+        settings
+            .claude_cookie_source()
+            .to_ascii_lowercase()
+            .as_str(),
+        "auto" | "browser" | "web"
+    )
+}
+
+/// The browser sessions Claude may try under `settings`: none unless
+/// [`browser_cookies_selected`], so nothing is copied or decrypted.
+fn browser_sessions<S: crate::browser::session_scan::BrowserCookieStore>(
+    settings: &crate::settings::Settings,
+    store: S,
+    domains: &[&str],
+) -> crate::providers::BrowserCookieSessions<S> {
+    let ctx = crate::core::FetchContext {
+        manual_cookie_missing: !browser_cookies_selected(settings),
+        ..crate::core::FetchContext::default()
+    };
+    crate::providers::browser_cookie_sessions_from(store, &ctx, domains)
+}
+
 #[cfg(test)]
 #[path = "web_api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "browser_source_tests.rs"]
+mod browser_source_tests;
 
 #[cfg(test)]
 #[path = "cloudflare_tests.rs"]

@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::core::{
     CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    SourceMode, instantiate_provider,
+    SourceMode, apply_cookie_off, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -162,7 +162,7 @@ async fn collect_provider_diagnostic(
 ) -> ProviderDiagnosticExport {
     let provider = instantiate_provider(provider_id);
     let source_mode = configured_source_mode(provider_id, settings, source_mode);
-    let ctx = FetchContext {
+    let mut ctx = FetchContext {
         source_mode,
         web_timeout,
         manual_cookie_header: manual_cookies
@@ -184,6 +184,7 @@ async fn collect_provider_diagnostic(
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
     };
+    apply_cookie_off(provider_id, settings, &mut ctx);
 
     let fetch_result = provider.fetch_usage(&ctx).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
