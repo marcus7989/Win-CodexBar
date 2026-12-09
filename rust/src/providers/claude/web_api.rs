@@ -402,13 +402,16 @@ impl ClaudeWebApiFetcher {
         ];
 
         use crate::browser::cookie_cache::CookieHeaderCache;
+        let settings = crate::settings::Settings::load();
         let mut sessions = browser_sessions(
-            &crate::settings::Settings::load(),
+            &settings,
             crate::browser::session_scan::SystemCookieStore,
             &domains,
         );
-        let cached = CookieHeaderCache::load(crate::core::ProviderId::Claude)
-            .map(|entry| entry.cookie_header);
+        let cached = saved_browser_header(&settings, || {
+            CookieHeaderCache::load(crate::core::ProviderId::Claude)
+                .map(|entry| entry.cookie_header)
+        });
         self.fetch_live_session_first(
             &mut sessions,
             cached,
@@ -1023,6 +1026,19 @@ pub(super) fn browser_cookies_selected(settings: &crate::settings::Settings) -> 
             .as_str(),
         "auto" | "browser" | "web"
     )
+}
+
+/// The header saved from an earlier browser import. `off` means no browser
+/// sign-in at all, so it is neither loaded nor sent. Under `manual` (the
+/// default) it stays usable until it expires: using it reads no browser.
+fn saved_browser_header(
+    settings: &crate::settings::Settings,
+    load: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if settings.claude_cookie_source().eq_ignore_ascii_case("off") {
+        return None;
+    }
+    load()
 }
 
 /// The browser sessions Claude may try under `settings`: none unless
