@@ -51,6 +51,13 @@ impl Settings {
         self.provider_config_mut(id).cookie_source = Some(source.into());
     }
 
+    /// Drop the saved cookie source of `id`, so it follows its default again.
+    pub fn clear_cookie_source(&mut self, id: ProviderId) {
+        if let Some(config) = self.provider_configs.get_mut(&id) {
+            config.cookie_source = None;
+        }
+    }
+
     /// Usage source for `id`, or the default `"auto"` if unset.
     pub fn usage_source(&self, id: ProviderId) -> &str {
         self.provider_configs

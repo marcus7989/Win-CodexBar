@@ -365,6 +365,7 @@ codexbar config validate
 | `set-source` | Saves a provider's usage source (`--source auto\|web\|cli\|oauth`) without changing whether it is enabled. `auto` returns to the default. |
 | `set-api-key` | Stores a provider API key. `--stdin` reads it from stdin. `--no-enable` stores it without enabling the provider. |
 | `set-cookie` | Stores a manual cookie header (`--cookie <header>` or `--stdin`) and selects the Manual cookie source. `--no-enable` stores it without enabling the provider. Only providers with a cookie lane are accepted. The header is trimmed, must be one line, and is never printed. |
+| `cookie-source` | `cookie-source <provider\|all> [off\|auto\|default]` sets whether a provider, or with `all` every provider that has a browser cookie source, may read browser cookies: `off` never, `auto` reads them, `default` drops the saved choice so the provider's own default applies again (`default` and `auto` differ for providers whose default is Manual). Switching Claude to `off` also deletes the saved browser cookie header (`claude-cookie.json`), exactly as the Settings window does; a header pasted by hand is never touched. Without a value it only reports. |
 | `clear-credential` | Removes the stored API key and manual cookie for a provider. `--api-key` or `--cookie` narrows it to one. Enablement, cookie and usage sources, and token accounts stay as they are, so Manual stays selected after a cookie is cleared. Nothing is written when nothing was stored. |
 | `login` | Signs in to GitHub Copilot with GitHub's device-code flow, or to Grok and Kiro through their own CLIs. Other providers are rejected. See [Sign in from the CLI](#sign-in-from-the-cli). |
 | `path` | Shows the configuration file paths. |
@@ -373,12 +374,13 @@ codexbar config validate
 
 `enable`, `disable`, `set-source`, `set-api-key`, `set-cookie` and `clear-credential` take the provider as a positional name or with `-p`/`--provider`. `usage -p <id>` is a one-off choice and doesn't change the enabled list.
 
-`config providers`, `enable`, `disable`, `set-source`, `set-cookie`, `clear-credential` and `claude-code-credentials` accept `--format text|json`, `--json` and `--pretty`. Their JSON matches upstream:
+`config providers`, `enable`, `disable`, `set-source`, `set-cookie`, `cookie-source`, `clear-credential` and `claude-code-credentials` accept `--format text|json`, `--json` and `--pretty`. Their JSON matches upstream:
 
 - `config providers` prints one `{provider, displayName, enabled, defaultEnabled, authentication}` object per provider. `authentication.supportsConfigAPIKey` is true for the providers `config set-api-key` accepts. Retired providers (`kimik2`, `crossmodel`) are listed only while enabled, like in Settings. They still resolve by name, for example `--provider kimik2`.
 - `config enable` and `config disable` print `{provider, displayName, enabled, configPath}`.
 - `config set-source` prints `{provider, displayName, enabled, source, configPath}`.
 - `config set-cookie` prints `{provider, enabled, configPath}`.
+- `config cookie-source` prints `{browserCookies, providers, configPath}`: `providers` lists `{provider, cookieSource}` for each provider acted on, and `browserCookies` is `off` when all of them are off, `on` when none is, else `mixed`.
 - `config clear-credential` prints `{provider, cleared, configPath}`, where `cleared` lists `apiKey` and/or `cookieHeader`.
 - `config claude-code-credentials allow|deny|status` prints `{allowed, configPath}`.
 

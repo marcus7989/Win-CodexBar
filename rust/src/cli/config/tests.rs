@@ -1033,3 +1033,106 @@ fn credential_results_serialize_with_upstream_field_names_and_no_secrets() {
         json!({"provider": "cursor", "enabled": true, "configPath": null})
     );
 }
+
+#[test]
+fn cookie_source_parses_a_target_and_an_optional_value() {
+    use super::CookieSourceChoice;
+    for (word, choice) in [
+        ("off", CookieSourceChoice::Off),
+        ("auto", CookieSourceChoice::Auto),
+        ("default", CookieSourceChoice::Default),
+    ] {
+        let ConfigCommand::CookieSource { target, source, .. } =
+            parse_config(&["cookie-source", "all", word]).unwrap()
+        else {
+            panic!("expected cookie-source");
+        };
+        assert_eq!((target.as_str(), source), ("all", Some(choice)));
+    }
+    let ConfigCommand::CookieSource {
+        target,
+        source,
+        output,
+    } = parse_config(&["cookie-source", "claude", "--json"]).unwrap()
+    else {
+        panic!("expected cookie-source");
+    };
+    assert_eq!(
+        (target.as_str(), source, output.json),
+        ("claude", None, true)
+    );
+    assert!(parse_config(&["cookie-source"]).is_err());
+    assert!(parse_config(&["cookie-source", "all", "manual"]).is_err());
+}
+
+#[test]
+fn cookie_source_targets_are_the_providers_with_a_browser_cookie_source() {
+    let all = super::cookie_source_targets(" ALL ").unwrap();
+    assert!(all.contains(&ProviderId::Claude));
+    assert!(all.iter().all(|id| id.cookie_domain().is_some()));
+    assert_eq!(
+        super::cookie_source_targets("claude").unwrap(),
+        vec![ProviderId::Claude]
+    );
+    assert!(super::cookie_source_targets("no-such-provider").is_err());
+}
+
+#[test]
+fn cookie_source_choice_sets_off_and_auto_and_default_drops_the_saved_choice() {
+    use super::{CookieSourceChoice, apply_cookie_source, cookie_source_state};
+    let mut settings = Settings::default();
+    let ids = super::cookie_source_targets("all").unwrap();
+    let start = cookie_source_state(&settings, &ids);
+    assert_eq!(start.browser_cookies, "on");
+
+    apply_cookie_source(&mut settings, &ids, CookieSourceChoice::Off);
+    let off = cookie_source_state(&settings, &ids);
+    assert_eq!(off.browser_cookies, "off");
+    assert!(off.providers.iter().all(|p| p.cookie_source == "off"));
+
+    apply_cookie_source(
+        &mut settings,
+        &[ProviderId::Claude],
+        CookieSourceChoice::Auto,
+    );
+    assert_eq!(
+        cookie_source_state(&settings, &ids).browser_cookies,
+        "mixed"
+    );
+    assert_eq!(settings.cookie_source(ProviderId::Claude), "auto");
+
+    apply_cookie_source(&mut settings, &ids, CookieSourceChoice::Default);
+    assert_eq!(cookie_source_state(&settings, &ids), start);
+    // The provider's own default is back, not an explicit value.
+    assert_eq!(
+        settings.cookie_source(ProviderId::Claude),
+        Settings::default().cookie_source(ProviderId::Claude)
+    );
+    assert!(
+        settings
+            .provider_configs
+            .values()
+            .all(|config| config.cookie_source.is_none())
+    );
+}
+
+#[test]
+fn cookie_source_result_serializes_with_camel_case_names() {
+    let value = serde_json::to_value(super::ConfigCookieSourceResult {
+        browser_cookies: "mixed",
+        providers: vec![super::ConfigCookieSourceProvider {
+            provider: "claude".into(),
+            cookie_source: "off".into(),
+        }],
+        config_path: None,
+    })
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({
+            "browserCookies": "mixed",
+            "providers": [{"provider": "claude", "cookieSource": "off"}],
+            "configPath": null
+        })
+    );
+}
