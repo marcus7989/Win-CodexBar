@@ -30,8 +30,16 @@ pub enum AccountCommand {
         #[arg(short, long)]
         label: String,
         /// Token or cookie value
-        #[arg(short, long)]
-        token: String,
+        #[arg(
+            short,
+            long,
+            conflicts_with = "stdin",
+            required_unless_present = "stdin"
+        )]
+        token: Option<String>,
+        /// Read the token or cookie value from stdin, so it never shows on a command line
+        #[arg(long)]
+        stdin: bool,
     },
     /// Replace an account's token; its id, label, position and active state stay
     Update {
@@ -40,8 +48,16 @@ pub enum AccountCommand {
         /// Account label, ID or ID prefix to update
         account: String,
         /// New token or cookie value
-        #[arg(short, long)]
-        token: String,
+        #[arg(
+            short,
+            long,
+            conflicts_with = "stdin",
+            required_unless_present = "stdin"
+        )]
+        token: Option<String>,
+        /// Read the new token or cookie value from stdin, so it never shows on a command line
+        #[arg(long)]
+        stdin: bool,
     },
     /// Remove an account
     Remove {
@@ -67,15 +83,43 @@ pub async fn run(args: AccountArgs) -> anyhow::Result<()> {
             provider,
             label,
             token,
-        } => add_account(&provider, &label, &token).await,
+            stdin,
+        } => {
+            let token = resolve_token(token, stdin.then(std::io::stdin))?;
+            add_account(&provider, &label, &token).await
+        }
         AccountCommand::Update {
             provider,
             account,
             token,
-        } => update_account(&provider, &account, &token).await,
+            stdin,
+        } => {
+            let token = resolve_token(token, stdin.then(std::io::stdin))?;
+            update_account(&provider, &account, &token).await
+        }
         AccountCommand::Remove { provider, account } => remove_account(&provider, &account).await,
         AccountCommand::Switch { provider, account } => switch_account(&provider, &account).await,
     }
+}
+
+/// The token from `--token`, or from `input` (stdin) when `--stdin` was given.
+fn resolve_token(
+    token: Option<String>,
+    input: Option<impl std::io::Read>,
+) -> anyhow::Result<String> {
+    let raw = match input {
+        Some(mut reader) => {
+            let mut buffer = String::new();
+            reader.read_to_string(&mut buffer)?;
+            buffer
+        }
+        None => token.unwrap_or_default(),
+    };
+    let token = raw.trim();
+    if token.is_empty() {
+        anyhow::bail!("The token is empty. Pass --token <value> or use --stdin.");
+    }
+    Ok(token.to_string())
 }
 
 /// List accounts for a provider
@@ -319,5 +363,38 @@ mod tests {
         assert!(replace_token(&mut data, "Work", "  ").is_err());
         assert_eq!(data.accounts[0].token, "old-work");
         assert_eq!(data.accounts[1].token, "old-home");
+    }
+
+    fn parse(args: &[&str]) -> Result<AccountArgs, clap::Error> {
+        AccountArgs::try_parse_from(std::iter::once("account").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn add_and_update_take_the_token_from_an_argument_or_from_stdin_never_both() {
+        for command in [
+            ["add", "claude", "--label", "Work"].as_slice(),
+            ["update", "claude", "Work"].as_slice(),
+        ] {
+            let with = |extra: &[&str]| parse(&[command, extra].concat());
+            assert!(with(&["--token", "sk"]).is_ok());
+            assert!(with(&["--stdin"]).is_ok());
+            assert!(with(&["--token", "sk", "--stdin"]).is_err());
+            assert!(with(&[]).is_err());
+        }
+    }
+
+    #[test]
+    fn the_token_comes_from_stdin_trimmed_and_an_empty_one_is_refused() {
+        let input = |text: &'static str| Some(std::io::Cursor::new(text));
+        assert_eq!(
+            resolve_token(None, input("sessionKey=sk-ant-sid\n")).unwrap(),
+            "sessionKey=sk-ant-sid"
+        );
+        assert_eq!(
+            resolve_token(Some("  sk ".into()), None::<std::io::Empty>).unwrap(),
+            "sk"
+        );
+        assert!(resolve_token(None, input(" \n")).is_err());
+        assert!(resolve_token(None, None::<std::io::Empty>).is_err());
     }
 }
