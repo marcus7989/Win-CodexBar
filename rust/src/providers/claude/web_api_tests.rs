@@ -936,7 +936,10 @@ async fn windows_without_utilization_do_not_count_as_windows() {
         "sessionKey=sk-ant-fixture-token",
         FREE_AND_TEAM,
         &[
-            ("free", r#"{"five_hour":{},"seven_day":{"utilization":null}}"#),
+            (
+                "free",
+                r#"{"five_hour":{},"seven_day":{"utilization":null}}"#,
+            ),
             ("team", TEAM_WINDOWS),
         ],
         2,

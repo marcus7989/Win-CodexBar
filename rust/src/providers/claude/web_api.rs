@@ -208,10 +208,16 @@ struct UsageResponse {
 }
 
 impl UsageResponse {
-    /// A free personal organization answers with no window at all; a Team or
-    /// Pro one has at least the session or the weekly window.
+    /// A free personal organization answers with no measured window at all; a
+    /// Team or Pro one has at least the session or the weekly window, in the
+    /// legacy fields or in `limits[]`.
     fn has_windows(&self) -> bool {
-        self.five_hour.is_some() || self.seven_day.is_some()
+        let measured =
+            |window: &Option<UsageWindow>| window.as_ref().is_some_and(|w| w.utilization.is_some());
+        measured(&self.five_hour)
+            || measured(&self.seven_day)
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
     }
 }
 
