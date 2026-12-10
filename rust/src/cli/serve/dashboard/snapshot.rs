@@ -535,7 +535,8 @@ fn standard_windows(
 /// Shared tail for window mapping: model-specific row plus tertiary row.
 fn push_model_and_tertiary_windows(windows: &mut Vec<WindowPayload>, usage: &UsageSnapshot) {
     if let Some(model) = &usage.model_specific {
-        windows.push(make_window("model", "Opus", model));
+        let label = usage.model_specific_label.as_deref().unwrap_or("Opus");
+        windows.push(make_window("model", label, model));
     }
     if let Some(tertiary) = &usage.tertiary {
         windows.push(make_window("tertiary", "Tertiary", tertiary));

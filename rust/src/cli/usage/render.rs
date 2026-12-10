@@ -337,7 +337,7 @@ fn append_usage_window_lines(
         use_color,
         pace_work_days,
     );
-    append_model_specific_line(lines, usage.model_specific.as_ref(), use_color);
+    append_model_specific_line(lines, usage, use_color);
     // F5 (upstream 0.48.0): monthly (30-day) lane. Label by duration cadence.
     if let Some(tertiary) = usage.tertiary.as_ref() {
         let cadence =
@@ -463,17 +463,15 @@ fn append_secondary_window_line(
     }
 }
 
-fn append_model_specific_line(
-    lines: &mut Vec<String>,
-    model_specific: Option<&RateWindow>,
-    use_color: bool,
-) {
-    if let Some(opus) = model_specific {
-        let opus_bar = render_progress_bar(opus.used_percent, 20, use_color);
+fn append_model_specific_line(lines: &mut Vec<String>, usage: &UsageSnapshot, use_color: bool) {
+    if let Some(model) = &usage.model_specific {
+        let label = usage.model_specific_label.as_deref().unwrap_or("Opus");
+        let bar = render_progress_bar(model.used_percent, 20, use_color);
         lines.push(format!(
-            "  Opus:    {} {} used",
-            opus_bar,
-            format_percent(opus.used_percent)
+            "  {:<9}{} {} used",
+            format!("{label}:"),
+            bar,
+            format_percent(model.used_percent)
         ));
     }
 }

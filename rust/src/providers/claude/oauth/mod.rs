@@ -1071,6 +1071,7 @@ impl ClaudeOAuthFetcher {
             .and_then(|w| Self::to_rate_window(w, Some(10080)))
         {
             usage = usage.with_model_specific(sonnet);
+            usage.model_specific_label = Some("Sonnet".to_string());
         }
 
         // Model-scoped weekly limits first; Daily Routines last (upstream order).

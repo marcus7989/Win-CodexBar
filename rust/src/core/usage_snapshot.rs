@@ -307,6 +307,10 @@ pub struct UsageSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_specific: Option<RateWindow>,
 
+    /// Name of the model lane when it is not the provider's default one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_specific_label: Option<String>,
+
     /// Whether `model_specific` came from Codex's explicit code-review lane.
     /// Internal-only metadata keeps generic positional fallbacks out of metrics.
     #[serde(skip)]
@@ -351,6 +355,7 @@ impl UsageSnapshot {
             secondary_label: None,
             secondary_label_key: None,
             model_specific: None,
+            model_specific_label: None,
             model_specific_is_code_review: false,
             tertiary: None,
             extra_rate_windows: Vec::new(),
