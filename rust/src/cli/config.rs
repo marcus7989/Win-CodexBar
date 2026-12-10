@@ -827,17 +827,27 @@ async fn set_api_key(
     Ok(())
 }
 
+/// Providers that may read a browser: those with a cookie domain, and Hugging
+/// Face, whose optional wallet read takes a browser cookie without one.
+fn reads_browser_cookies(id: ProviderId) -> bool {
+    id.cookie_domain().is_some() || id == ProviderId::HuggingFace
+}
+
 /// The providers `config cookie-source` acts on: `all` is every provider that
-/// has a browser cookie domain, otherwise the one provider named.
+/// may read a browser, otherwise the one provider named.
 fn cookie_source_targets(raw: &str) -> anyhow::Result<Vec<ProviderId>> {
     if raw.trim().eq_ignore_ascii_case("all") {
         return Ok(ProviderId::all()
             .iter()
             .copied()
-            .filter(|id| id.cookie_domain().is_some())
+            .filter(|id| reads_browser_cookies(*id))
             .collect());
     }
-    Ok(vec![config_cookie_provider(raw)?])
+    let id = parse_provider(raw)?;
+    if !reads_browser_cookies(id) {
+        anyhow::bail!("{raw} does not support config cookies.");
+    }
+    Ok(vec![id])
 }
 
 /// Pure part of `config cookie-source`: only the choice, nothing is saved and

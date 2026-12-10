@@ -1069,7 +1069,15 @@ fn cookie_source_parses_a_target_and_an_optional_value() {
 fn cookie_source_targets_are_the_providers_with_a_browser_cookie_source() {
     let all = super::cookie_source_targets(" ALL ").unwrap();
     assert!(all.contains(&ProviderId::Claude));
-    assert!(all.iter().all(|id| id.cookie_domain().is_some()));
+    assert!(all.contains(&ProviderId::HuggingFace));
+    assert!(
+        all.iter()
+            .all(|id| id.cookie_domain().is_some() || *id == ProviderId::HuggingFace)
+    );
+    assert_eq!(
+        super::cookie_source_targets("huggingface").unwrap(),
+        vec![ProviderId::HuggingFace]
+    );
     assert_eq!(
         super::cookie_source_targets("claude").unwrap(),
         vec![ProviderId::Claude]
