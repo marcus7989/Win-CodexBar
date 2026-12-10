@@ -21,7 +21,9 @@ fn keeps_utilization_in_percent_units() {
             resets_at: None,
         };
 
-        let rate = ClaudeWebApiFetcher::new().to_rate_window(&window, Some(300));
+        let rate = ClaudeWebApiFetcher::new()
+            .to_rate_window(&window, Some(300))
+            .expect("measured window");
 
         assert!(
             (rate.used_percent - utilization).abs() < f64::EPSILON,
@@ -43,13 +45,15 @@ fn null_five_hour_session_is_informational_placeholder() {
     );
 
     // Real idle session (object present at 0%) stays unflagged.
-    let idle = ClaudeWebApiFetcher::new().to_rate_window(
-        &UsageWindow {
-            utilization: Some(0.0),
-            resets_at: None,
-        },
-        Some(300),
-    );
+    let idle = ClaudeWebApiFetcher::new()
+        .to_rate_window(
+            &UsageWindow {
+                utilization: Some(0.0),
+                resets_at: None,
+            },
+            Some(300),
+        )
+        .expect("measured window");
     assert!(!idle.is_informational);
 }
 
@@ -213,12 +217,12 @@ fn parses_design_and_routines_aliases_preferring_the_named_key() {
         let design = usage
             .seven_day_design
             .as_ref()
-            .map(|w| fetcher.to_rate_window(w, Some(10080)))
+            .and_then(|w| fetcher.to_rate_window(w, Some(10080)))
             .expect("design window");
         let routines = usage
             .seven_day_routines
             .as_ref()
-            .map(|w| fetcher.to_rate_window(w, Some(10080)))
+            .and_then(|w| fetcher.to_rate_window(w, Some(10080)))
             .expect("routines window");
 
         assert!((design.used_percent - design_percent).abs() < f64::EPSILON);
@@ -304,7 +308,7 @@ fn parses_oauth_apps_window_and_embedded_extra_usage() {
     let oauth_apps = usage
         .seven_day_oauth_apps
         .as_ref()
-        .map(|w| fetcher.to_rate_window(w, Some(10080)))
+        .and_then(|w| fetcher.to_rate_window(w, Some(10080)))
         .expect("oauth apps window");
     let extra = usage.extra_usage.expect("extra usage");
 
@@ -699,6 +703,77 @@ fn measured_session_web_answer_stays_available() {
     assert!((snapshot.primary.used_percent - 12.0).abs() < f64::EPSILON);
 }
 
+/// A window without `utilization` is not a measured 0 % (VibeTV-shop/vibetv#1164).
+#[test]
+fn web_window_without_utilization_is_not_zero_percent() {
+    let (snapshot, _) = web_snapshot_for(
+        r#"{
+            "five_hour": {"resets_at": "2026-12-10T12:00:00Z"},
+            "seven_day": {"utilization": null},
+            "seven_day_opus": {},
+            "seven_day_sonnet": {"utilization": 37},
+            "seven_day_oauth_apps": {},
+            "seven_day_routines": {"utilization": null}
+        }"#,
+        None,
+    );
+
+    assert!(snapshot.primary.is_informational);
+    assert!(snapshot.secondary.is_none());
+    let model = snapshot.model_specific.expect("sonnet lane");
+    assert!((model.used_percent - 37.0).abs() < f64::EPSILON);
+    assert!(snapshot.extra_rate_windows.is_empty());
+}
+
+/// With no measured window the account is spend only: the monthly cap is the
+/// meter, as on the OAuth path; without spend the limits are unavailable.
+#[test]
+fn web_answer_without_measured_windows_shows_the_spend_cap_or_nothing() {
+    let (snapshot, cost) = web_snapshot_for(
+        r#"{
+            "five_hour": {},
+            "seven_day": {"utilization": null},
+            "extra_usage": {
+                "is_enabled": true,
+                "monthly_credit_limit": 5000,
+                "used_credits": 1234,
+                "currency": "USD"
+            }
+        }"#,
+        None,
+    );
+
+    assert!(cost.expect("spend cost").folded_into_primary);
+    assert!((snapshot.primary.used_percent - 24.68).abs() < 1e-9);
+    assert!(snapshot.secondary.is_none());
+
+    let (snapshot, cost) = web_snapshot_for(
+        r#"{"five_hour": {}, "seven_day": {"utilization": null}}"#,
+        None,
+    );
+
+    assert!(cost.is_none());
+    assert_eq!(
+        snapshot.primary.reset_description.as_deref(),
+        Some("Limits not available")
+    );
+}
+
+/// The model lane carries Sonnet when Opus is unmeasured; it must say so.
+#[test]
+fn web_model_lane_is_named_after_the_window_that_fills_it() {
+    let label = |json: &str| {
+        let (snapshot, _) = web_snapshot_for(json, None);
+        serde_json::to_value(snapshot).unwrap()["model_specific_label"].clone()
+    };
+
+    assert_eq!(
+        label(r#"{"seven_day_opus": null, "seven_day_sonnet": {"utilization": 37}}"#),
+        "Sonnet"
+    );
+    assert_eq!(label(r#"{"seven_day_opus": {"utilization": 5}}"#), "Opus");
+}
+
 #[test]
 fn capped_spend_only_web_answer_keeps_the_projected_meter() {
     let (snapshot, cost) = web_snapshot_for(
@@ -853,6 +928,82 @@ async fn free_plus_team_login_reads_the_team_organization_with_windows() {
     .await;
 
     assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn windows_without_utilization_do_not_count_as_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[
+            (
+                "free",
+                r#"{"five_hour":{},"seven_day":{"utilization":null}}"#,
+            ),
+            ("team", TEAM_WINDOWS),
+        ],
+        2,
+    )
+    .await;
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn an_organization_with_only_limits_keeps_its_own_numbers() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "team"}, {"uuid": "other"}]"#,
+        &[
+            (
+                "team",
+                r#"{"limits":[{"kind":"session","group":"session","percent":55}]}"#,
+            ),
+            ("other", TEAM_WINDOWS),
+        ],
+        1,
+    )
+    .await;
+
+    assert!((got - 55.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn an_organization_with_only_a_weekly_all_limit_keeps_its_own_numbers() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "team"}, {"uuid": "other"}]"#,
+        &[
+            (
+                "team",
+                r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":55}]}"#,
+            ),
+            ("other", TEAM_WINDOWS),
+        ],
+        1,
+    )
+    .await;
+
+    assert!(got.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn an_organization_with_only_model_windows_keeps_its_own_numbers() {
+    for team in [
+        r#"{"five_hour":{},"seven_day":{},"seven_day_opus":{"utilization":5}}"#,
+        r#"{"five_hour":{},"seven_day":{},"seven_day_sonnet":{"utilization":37}}"#,
+        r#"{"limits":[{"kind":"weekly_scoped","group":"weekly","percent":7,"scope":{"model":{"display_name":"Fable"}}}]}"#,
+    ] {
+        let got = session_percent(
+            "sessionKey=sk-ant-fixture-token",
+            r#"[{"uuid": "team"}, {"uuid": "other"}]"#,
+            &[("team", team), ("other", TEAM_WINDOWS)],
+            1,
+        )
+        .await;
+
+        assert!(got.abs() < f64::EPSILON, "{team}");
+    }
 }
 
 #[tokio::test]

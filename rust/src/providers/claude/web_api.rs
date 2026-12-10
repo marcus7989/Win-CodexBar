@@ -208,10 +208,21 @@ struct UsageResponse {
 }
 
 impl UsageResponse {
-    /// A free personal organization answers with no window at all; a Team or
-    /// Pro one has at least the session or the weekly window.
+    /// A free personal organization answers with no measured window at all; a
+    /// Team or Pro one has at least one of the session, weekly or model
+    /// windows, in the legacy fields or in `limits[]`.
     fn has_windows(&self) -> bool {
-        self.five_hour.is_some() || self.seven_day.is_some()
+        [
+            &self.five_hour,
+            &self.seven_day,
+            &self.seven_day_opus,
+            &self.seven_day_sonnet,
+        ]
+        .into_iter()
+        .any(|window| window.as_ref().is_some_and(|w| w.utilization.is_some()))
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
+            || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
     }
 }
 
@@ -806,12 +817,17 @@ impl ClaudeWebApiFetcher {
         self.get_json(&url, headers, "account").await
     }
 
-    /// Convert a usage window to a RateWindow
-    fn to_rate_window(&self, window: &UsageWindow, window_minutes: Option<u32>) -> RateWindow {
+    /// Convert a usage window to a RateWindow. A window without `utilization`
+    /// was not measured and is no window, as on the OAuth path.
+    fn to_rate_window(
+        &self,
+        window: &UsageWindow,
+        window_minutes: Option<u32>,
+    ) -> Option<RateWindow> {
         // `utilization` is already expressed in percent units: `1.0` means 1%,
         // not 100%. Treating values <= 1 as fractions reported a 1% session as a
         // fully consumed quota.
-        let used_percent = window.utilization.unwrap_or(0.0);
+        let used_percent = window.utilization?;
 
         let resets_at = window
             .resets_at
@@ -820,7 +836,12 @@ impl ClaudeWebApiFetcher {
 
         let reset_description = resets_at.map(Self::format_reset_time);
 
-        RateWindow::with_details(used_percent, window_minutes, resets_at, reset_description)
+        Some(RateWindow::with_details(
+            used_percent,
+            window_minutes,
+            resets_at,
+            reset_description,
+        ))
     }
 
     /// Build (primary, secondary, model_specific) rate windows from a usage
@@ -844,7 +865,7 @@ impl ClaudeWebApiFetcher {
                 usage
                     .five_hour
                     .as_ref()
-                    .map(|w| self.to_rate_window(w, Some(300))) // 5 hours = 300 minutes
+                    .and_then(|w| self.to_rate_window(w, Some(300))) // 5 hours = 300 minutes
             })
             .unwrap_or_else(RateWindow::no_active_session);
 
@@ -853,14 +874,19 @@ impl ClaudeWebApiFetcher {
             usage
                 .seven_day
                 .as_ref()
-                .map(|w| self.to_rate_window(w, Some(10080))) // 7 days = 10080 minutes
+                .and_then(|w| self.to_rate_window(w, Some(10080))) // 7 days = 10080 minutes
         });
 
         let model_specific = usage
             .seven_day_opus
             .as_ref()
-            .or(usage.seven_day_sonnet.as_ref())
-            .map(|w| self.to_rate_window(w, Some(10080)));
+            .and_then(|w| self.to_rate_window(w, Some(10080)))
+            .or_else(|| {
+                usage
+                    .seven_day_sonnet
+                    .as_ref()
+                    .and_then(|w| self.to_rate_window(w, Some(10080)))
+            });
 
         (primary, secondary, model_specific)
     }
@@ -885,6 +911,9 @@ impl ClaudeWebApiFetcher {
 
         if let Some(m) = model_specific {
             snapshot = snapshot.with_model_specific(m);
+            let opus = usage.seven_day_opus.as_ref().and_then(|w| w.utilization);
+            let name = if opus.is_some() { "Opus" } else { "Sonnet" };
+            snapshot.model_specific_label = Some(name.to_string());
         }
 
         append_web_extra_windows(
@@ -892,12 +921,12 @@ impl ClaudeWebApiFetcher {
             usage
                 .seven_day_oauth_apps
                 .as_ref()
-                .map(|w| self.to_rate_window(w, Some(10080))),
+                .and_then(|w| self.to_rate_window(w, Some(10080))),
             super::scoped_weekly::scoped_weekly_windows(&usage.limits),
             usage
                 .seven_day_routines
                 .as_ref()
-                .map(|w| self.to_rate_window(w, Some(10080))),
+                .and_then(|w| self.to_rate_window(w, Some(10080))),
         );
 
         let mut cost = web_extra_cost(extra_usage);

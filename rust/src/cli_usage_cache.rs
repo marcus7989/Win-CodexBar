@@ -100,6 +100,7 @@ fn figures(usage: &UsageSnapshot) -> UsageSnapshot {
     figures.secondary = usage.secondary.as_ref().map(without_description);
     figures.secondary_label = usage.secondary_label.clone();
     figures.model_specific = usage.model_specific.as_ref().map(without_description);
+    figures.model_specific_label = usage.model_specific_label.clone();
     figures.tertiary = usage.tertiary.as_ref().map(without_description);
     figures.extra_rate_windows = usage
         .extra_rate_windows

@@ -1065,12 +1065,14 @@ impl ClaudeOAuthFetcher {
             .and_then(|w| Self::to_rate_window(w, Some(10080)))
         {
             usage = usage.with_model_specific(opus);
+            usage.model_specific_label = Some("Opus".to_string());
         } else if let Some(sonnet) = response
             .seven_day_sonnet
             .as_ref()
             .and_then(|w| Self::to_rate_window(w, Some(10080)))
         {
             usage = usage.with_model_specific(sonnet);
+            usage.model_specific_label = Some("Sonnet".to_string());
         }
 
         // Model-scoped weekly limits first; Daily Routines last (upstream order).
