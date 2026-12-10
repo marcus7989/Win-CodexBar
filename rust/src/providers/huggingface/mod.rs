@@ -183,6 +183,13 @@ impl HuggingFaceProvider {
     }
 
     async fn fetch_optional_wallet_candidate(&self) -> Option<WalletCandidate> {
+        // The optional wallet read is the one browser read Hugging Face makes;
+        // `config cookie-source ... off` (also under `all`) stops it.
+        if !wallet_browser_read_allowed(
+            crate::settings::Settings::load().cookie_source(ProviderId::HuggingFace),
+        ) {
+            return None;
+        }
         let cookie = crate::providers::browser_cookie_header(&["huggingface.co"]).ok()?;
         let (billing, whoami) = tokio::join!(
             self.fetch_cookie_text(
@@ -314,6 +321,12 @@ impl Provider for HuggingFaceProvider {
     fn token_account_preserves_auto_source(&self) -> bool {
         true
     }
+}
+
+/// The optional wallet read takes a browser cookie, so it stops under `off`
+/// (`config cookie-source huggingface off`, or `all`); default is `manual`.
+fn wallet_browser_read_allowed(cookie_source: &str) -> bool {
+    !cookie_source.trim().eq_ignore_ascii_case("off")
 }
 
 fn resolve_token(ctx: &FetchContext) -> Result<String, ProviderError> {
@@ -607,6 +620,17 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn wallet_browser_read_stops_only_under_off() {
+        assert!(!wallet_browser_read_allowed("off"));
+        assert!(!wallet_browser_read_allowed(" Off "));
+        assert!(wallet_browser_read_allowed("manual"));
+        assert!(wallet_browser_read_allowed("auto"));
+        assert!(wallet_browser_read_allowed(
+            crate::settings::Settings::default().cookie_source(ProviderId::HuggingFace)
+        ));
+    }
 
     fn fixture_environment() -> TokenEnvironment {
         TokenEnvironment {
