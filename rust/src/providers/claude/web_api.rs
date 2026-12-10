@@ -911,14 +911,9 @@ impl ClaudeWebApiFetcher {
 
         if let Some(m) = model_specific {
             snapshot = snapshot.with_model_specific(m);
-            if usage
-                .seven_day_opus
-                .as_ref()
-                .and_then(|w| w.utilization)
-                .is_none()
-            {
-                snapshot.model_specific_label = Some("Sonnet".to_string());
-            }
+            let opus = usage.seven_day_opus.as_ref().and_then(|w| w.utilization);
+            let name = if opus.is_some() { "Opus" } else { "Sonnet" };
+            snapshot.model_specific_label = Some(name.to_string());
         }
 
         append_web_extra_windows(

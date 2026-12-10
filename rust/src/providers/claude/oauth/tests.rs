@@ -95,7 +95,7 @@ fn oauth_model_lane_is_named_after_the_window_that_fills_it() {
         label(r#"{"seven_day_sonnet": {"utilization": 37.0}}"#),
         "Sonnet"
     );
-    assert!(label(r#"{"seven_day_opus": {"utilization": 5.0}}"#).is_null());
+    assert_eq!(label(r#"{"seven_day_opus": {"utilization": 5.0}}"#), "Opus");
 }
 
 #[test]

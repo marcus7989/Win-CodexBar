@@ -307,7 +307,7 @@ pub struct UsageSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_specific: Option<RateWindow>,
 
-    /// Name of the model lane when it is not the provider's default one.
+    /// What the model lane is, named by the provider that fills it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_specific_label: Option<String>,
 
@@ -402,6 +402,7 @@ impl UsageSnapshot {
     pub(crate) fn with_code_review(mut self, code_review: RateWindow) -> Self {
         self.model_specific = Some(code_review);
         self.model_specific_is_code_review = true;
+        self.model_specific_label = Some("Code review".to_string());
         self
     }
 
@@ -514,6 +515,7 @@ mod internal_projection_tests {
 
         assert!(json.get("model_specific_is_code_review").is_none());
         assert!(json.get("modelSpecificIsCodeReview").is_none());
+        assert_eq!(json["model_specific_label"], "Code review");
     }
 }
 

@@ -465,7 +465,7 @@ fn append_secondary_window_line(
 
 fn append_model_specific_line(lines: &mut Vec<String>, usage: &UsageSnapshot, use_color: bool) {
     if let Some(model) = &usage.model_specific {
-        let label = usage.model_specific_label.as_deref().unwrap_or("Opus");
+        let label = usage.model_specific_label.as_deref().unwrap_or("Model");
         let bar = render_progress_bar(model.used_percent, 20, use_color);
         lines.push(format!(
             "  {:<9}{} {} used",

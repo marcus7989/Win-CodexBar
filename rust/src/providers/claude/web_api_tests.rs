@@ -771,7 +771,7 @@ fn web_model_lane_is_named_after_the_window_that_fills_it() {
         label(r#"{"seven_day_opus": null, "seven_day_sonnet": {"utilization": 37}}"#),
         "Sonnet"
     );
-    assert!(label(r#"{"seven_day_opus": {"utilization": 5}}"#).is_null());
+    assert_eq!(label(r#"{"seven_day_opus": {"utilization": 5}}"#), "Opus");
 }
 
 #[test]
