@@ -21,7 +21,9 @@ fn keeps_utilization_in_percent_units() {
             resets_at: None,
         };
 
-        let rate = ClaudeWebApiFetcher::new().to_rate_window(&window, Some(300));
+        let rate = ClaudeWebApiFetcher::new()
+            .to_rate_window(&window, Some(300))
+            .expect("measured window");
 
         assert!(
             (rate.used_percent - utilization).abs() < f64::EPSILON,
@@ -43,13 +45,15 @@ fn null_five_hour_session_is_informational_placeholder() {
     );
 
     // Real idle session (object present at 0%) stays unflagged.
-    let idle = ClaudeWebApiFetcher::new().to_rate_window(
-        &UsageWindow {
-            utilization: Some(0.0),
-            resets_at: None,
-        },
-        Some(300),
-    );
+    let idle = ClaudeWebApiFetcher::new()
+        .to_rate_window(
+            &UsageWindow {
+                utilization: Some(0.0),
+                resets_at: None,
+            },
+            Some(300),
+        )
+        .expect("measured window");
     assert!(!idle.is_informational);
 }
 
@@ -213,12 +217,12 @@ fn parses_design_and_routines_aliases_preferring_the_named_key() {
         let design = usage
             .seven_day_design
             .as_ref()
-            .map(|w| fetcher.to_rate_window(w, Some(10080)))
+            .and_then(|w| fetcher.to_rate_window(w, Some(10080)))
             .expect("design window");
         let routines = usage
             .seven_day_routines
             .as_ref()
-            .map(|w| fetcher.to_rate_window(w, Some(10080)))
+            .and_then(|w| fetcher.to_rate_window(w, Some(10080)))
             .expect("routines window");
 
         assert!((design.used_percent - design_percent).abs() < f64::EPSILON);
@@ -304,7 +308,7 @@ fn parses_oauth_apps_window_and_embedded_extra_usage() {
     let oauth_apps = usage
         .seven_day_oauth_apps
         .as_ref()
-        .map(|w| fetcher.to_rate_window(w, Some(10080)))
+        .and_then(|w| fetcher.to_rate_window(w, Some(10080)))
         .expect("oauth apps window");
     let extra = usage.extra_usage.expect("extra usage");
 
@@ -697,6 +701,28 @@ fn measured_session_web_answer_stays_available() {
 
     assert!(!snapshot.primary.is_informational);
     assert!((snapshot.primary.used_percent - 12.0).abs() < f64::EPSILON);
+}
+
+/// A window without `utilization` is not a measured 0 % (VibeTV-shop/vibetv#1164).
+#[test]
+fn web_window_without_utilization_is_not_zero_percent() {
+    let (snapshot, _) = web_snapshot_for(
+        r#"{
+            "five_hour": {"resets_at": "2026-12-10T12:00:00Z"},
+            "seven_day": {"utilization": null},
+            "seven_day_opus": {},
+            "seven_day_sonnet": {"utilization": 37},
+            "seven_day_oauth_apps": {},
+            "seven_day_routines": {"utilization": null}
+        }"#,
+        None,
+    );
+
+    assert!(snapshot.primary.is_informational);
+    assert!(snapshot.secondary.is_none());
+    let model = snapshot.model_specific.expect("sonnet lane");
+    assert!((model.used_percent - 37.0).abs() < f64::EPSILON);
+    assert!(snapshot.extra_rate_windows.is_empty());
 }
 
 #[test]
