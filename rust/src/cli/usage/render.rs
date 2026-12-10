@@ -468,7 +468,7 @@ fn append_model_specific_line(lines: &mut Vec<String>, usage: &UsageSnapshot, us
         let label = usage.model_specific_label.as_deref().unwrap_or("Model");
         let bar = render_progress_bar(model.used_percent, 20, use_color);
         lines.push(format!(
-            "  {:<9}{} {} used",
+            "  {:<8} {} {} used",
             format!("{label}:"),
             bar,
             format_percent(model.used_percent)

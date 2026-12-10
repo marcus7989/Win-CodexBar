@@ -577,6 +577,17 @@ fn primary_label_override_is_shared_by_full_and_brief_renderers() {
 }
 
 #[test]
+fn long_model_lane_name_keeps_its_space_before_the_bar() {
+    let mut usage =
+        UsageSnapshot::new(RateWindow::new(1.0)).with_model_specific(RateWindow::new(20.0));
+    usage.model_specific_label = Some("Gemini Flash".to_string());
+
+    let output = render_text(ProviderId::Antigravity, &fetch_result(usage), false);
+
+    assert!(output.contains("Gemini Flash: ["), "{output}");
+}
+
+#[test]
 fn gemini_plan_preserves_acronym_casing() {
     let result = fetch_result(
         UsageSnapshot::new(RateWindow::new(0.0))
