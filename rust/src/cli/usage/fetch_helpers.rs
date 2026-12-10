@@ -8,7 +8,7 @@ use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
-    TokenAccountSupport, instantiate_provider,
+    TokenAccountSupport, apply_cookie_off, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
@@ -193,6 +193,7 @@ pub(crate) fn apply_stored_credentials(
     if !account_projected && ctx.api_key.is_none() {
         ctx.api_key = resolve_cli_api_key(provider_id, account_ref)?;
     }
+    apply_cookie_off(provider_id, settings, ctx);
     Ok(account_projected)
 }
 
