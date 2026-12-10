@@ -85,6 +85,20 @@ fn keeps_utilization_in_percent_units() {
 }
 
 #[test]
+fn oauth_model_lane_is_named_after_the_window_that_fills_it() {
+    let label = |json: &str| {
+        let usage = snapshot(json, &test_credentials("token"));
+        serde_json::to_value(usage).unwrap()["model_specific_label"].clone()
+    };
+
+    assert_eq!(
+        label(r#"{"seven_day_sonnet": {"utilization": 37.0}}"#),
+        "Sonnet"
+    );
+    assert!(label(r#"{"seven_day_opus": {"utilization": 5.0}}"#).is_null());
+}
+
+#[test]
 fn missing_oauth_session_is_informational_and_keeps_weekly_lane() {
     let usage = snapshot(
         r#"{

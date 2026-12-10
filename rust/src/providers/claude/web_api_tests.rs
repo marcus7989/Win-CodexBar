@@ -759,6 +759,21 @@ fn web_answer_without_measured_windows_shows_the_spend_cap_or_nothing() {
     );
 }
 
+/// The model lane carries Sonnet when Opus is unmeasured; it must say so.
+#[test]
+fn web_model_lane_is_named_after_the_window_that_fills_it() {
+    let label = |json: &str| {
+        let (snapshot, _) = web_snapshot_for(json, None);
+        serde_json::to_value(snapshot).unwrap()["model_specific_label"].clone()
+    };
+
+    assert_eq!(
+        label(r#"{"seven_day_opus": null, "seven_day_sonnet": {"utilization": 37}}"#),
+        "Sonnet"
+    );
+    assert!(label(r#"{"seven_day_opus": {"utilization": 5}}"#).is_null());
+}
+
 #[test]
 fn capped_spend_only_web_answer_keeps_the_projected_meter() {
     let (snapshot, cost) = web_snapshot_for(
