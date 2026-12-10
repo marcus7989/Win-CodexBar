@@ -725,6 +725,40 @@ fn web_window_without_utilization_is_not_zero_percent() {
     assert!(snapshot.extra_rate_windows.is_empty());
 }
 
+/// With no measured window the account is spend only: the monthly cap is the
+/// meter, as on the OAuth path; without spend the limits are unavailable.
+#[test]
+fn web_answer_without_measured_windows_shows_the_spend_cap_or_nothing() {
+    let (snapshot, cost) = web_snapshot_for(
+        r#"{
+            "five_hour": {},
+            "seven_day": {"utilization": null},
+            "extra_usage": {
+                "is_enabled": true,
+                "monthly_credit_limit": 5000,
+                "used_credits": 1234,
+                "currency": "USD"
+            }
+        }"#,
+        None,
+    );
+
+    assert!(cost.expect("spend cost").folded_into_primary);
+    assert!((snapshot.primary.used_percent - 24.68).abs() < 1e-9);
+    assert!(snapshot.secondary.is_none());
+
+    let (snapshot, cost) = web_snapshot_for(
+        r#"{"five_hour": {}, "seven_day": {"utilization": null}}"#,
+        None,
+    );
+
+    assert!(cost.is_none());
+    assert_eq!(
+        snapshot.primary.reset_description.as_deref(),
+        Some("Limits not available")
+    );
+}
+
 #[test]
 fn capped_spend_only_web_answer_keeps_the_projected_meter() {
     let (snapshot, cost) = web_snapshot_for(
