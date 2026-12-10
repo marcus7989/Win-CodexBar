@@ -931,6 +931,41 @@ async fn free_plus_team_login_reads_the_team_organization_with_windows() {
 }
 
 #[tokio::test]
+async fn windows_without_utilization_do_not_count_as_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[
+            ("free", r#"{"five_hour":{},"seven_day":{"utilization":null}}"#),
+            ("team", TEAM_WINDOWS),
+        ],
+        2,
+    )
+    .await;
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn an_organization_with_only_limits_keeps_its_own_numbers() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "team"}, {"uuid": "other"}]"#,
+        &[
+            (
+                "team",
+                r#"{"limits":[{"kind":"session","group":"session","percent":55}]}"#,
+            ),
+            ("other", TEAM_WINDOWS),
+        ],
+        1,
+    )
+    .await;
+
+    assert!((got - 55.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
 async fn free_only_login_keeps_the_free_organization_without_windows() {
     let got = session_percent(
         "sessionKey=sk-ant-fixture-token",
