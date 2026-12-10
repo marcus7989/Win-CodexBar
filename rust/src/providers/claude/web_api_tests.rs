@@ -969,6 +969,44 @@ async fn an_organization_with_only_limits_keeps_its_own_numbers() {
 }
 
 #[tokio::test]
+async fn an_organization_with_only_a_weekly_all_limit_keeps_its_own_numbers() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "team"}, {"uuid": "other"}]"#,
+        &[
+            (
+                "team",
+                r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":55}]}"#,
+            ),
+            ("other", TEAM_WINDOWS),
+        ],
+        1,
+    )
+    .await;
+
+    assert!(got.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn an_organization_with_only_model_windows_keeps_its_own_numbers() {
+    for team in [
+        r#"{"five_hour":{},"seven_day":{},"seven_day_opus":{"utilization":5}}"#,
+        r#"{"five_hour":{},"seven_day":{},"seven_day_sonnet":{"utilization":37}}"#,
+        r#"{"limits":[{"kind":"weekly_scoped","group":"weekly","percent":7,"scope":{"model":{"display_name":"Fable"}}}]}"#,
+    ] {
+        let got = session_percent(
+            "sessionKey=sk-ant-fixture-token",
+            r#"[{"uuid": "team"}, {"uuid": "other"}]"#,
+            &[("team", team), ("other", TEAM_WINDOWS)],
+            1,
+        )
+        .await;
+
+        assert!(got.abs() < f64::EPSILON, "{team}");
+    }
+}
+
+#[tokio::test]
 async fn free_only_login_keeps_the_free_organization_without_windows() {
     let got = session_percent(
         "sessionKey=sk-ant-fixture-token",
