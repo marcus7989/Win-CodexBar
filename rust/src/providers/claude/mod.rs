@@ -517,7 +517,8 @@ impl ClaudeProvider {
         // The browser can be signed in to another claude.ai account than
         // Claude Code, and its numbers then belong to that account (see
         // `claude_code_answers_first`).
-        let claude_code_signed_in = claude_code_answers_first(ctx, oauth::has_stored_credentials());
+        let stored_login = oauth::has_stored_credentials();
+        let claude_code_signed_in = claude_code_answers_first(ctx, stored_login);
         if !claude_code_signed_in
             && let Some(result) =
                 record_auto_source(&mut failures, "Web", self.fetch_via_web(ctx).await)?
@@ -545,7 +546,13 @@ impl ClaudeProvider {
             return Ok(cached);
         }
 
-        let cli_result = self.fetch_via_cli(ctx, started).await;
+        // Without a Claude Code login the CLI only prints its sign-in prompt, but
+        // its probe takes 50 to 75 s to find that out (VibeTV-shop/vibetv#1348).
+        let cli_result = if cli_probe_can_answer(ctx, stored_login) {
+            self.fetch_via_cli(ctx, started).await
+        } else {
+            Err(ProviderError::AuthRequired)
+        };
         if let Some(cached) = stale_cli_result_on_probe_timeout(&cli_result) {
             tracing::debug!("Claude CLI probe timed out; returning stale cached CLI result");
             return Ok(cached);
@@ -855,6 +862,12 @@ fn stale_cli_result_on_probe_timeout(
 fn claude_code_answers_first(ctx: &FetchContext, stored_login: bool) -> bool {
     ctx.manual_cookie_header.is_none()
         && (stored_login || ctx.api_key.as_deref().is_some_and(|t| !t.trim().is_empty()))
+}
+
+/// The CLI probe can only answer while Claude Code is signed in (a stored login
+/// or a token in the context); signed out it is skipped, not run.
+fn cli_probe_can_answer(ctx: &FetchContext, stored_login: bool) -> bool {
+    stored_login || ctx.api_key.as_deref().is_some_and(|t| !t.trim().is_empty())
 }
 
 fn claude_auto_fetch_error(failures: Vec<(&'static str, ProviderError)>) -> ProviderError {
