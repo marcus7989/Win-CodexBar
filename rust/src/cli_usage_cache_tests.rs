@@ -55,6 +55,21 @@ fn round_trip_keeps_windows_and_drops_identity() {
 }
 
 #[test]
+fn entry_keeps_the_model_lane_name() {
+    let usage = usage_at(now()).with_model_specific(RateWindow::new(30.0));
+    let mut value = serde_json::to_value(usage).unwrap();
+    value["model_specific_label"] = "Sonnet".into();
+    let usage: UsageSnapshot = serde_json::from_value(value).unwrap();
+
+    let entry = Entry::new(ProviderId::Claude, &usage).unwrap();
+
+    assert_eq!(
+        serde_json::to_value(entry.usage).unwrap()["model_specific_label"],
+        "Sonnet"
+    );
+}
+
+#[test]
 fn spend_descriptions_never_reach_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(CACHE_FILE_NAME);

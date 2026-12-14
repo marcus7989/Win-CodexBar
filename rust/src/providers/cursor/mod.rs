@@ -180,6 +180,7 @@ impl CursorProvider {
         }
         if let Some(ms) = model_specific {
             usage = usage.with_model_specific(ms);
+            usage.model_specific_label = Some("API".to_string());
         }
         if let Some(e) = email {
             usage = usage.with_email(e);
@@ -322,6 +323,19 @@ mod tests {
     use crate::core::{FetchContext, LastGoodFailurePolicy};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn model_lane_is_named_api() {
+        let usage = CursorProvider::build_usage_snapshot(
+            RateWindow::new(1.0),
+            None,
+            Some(RateWindow::new(2.0)),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(usage.model_specific_label.as_deref(), Some("API"));
+    }
 
     #[test]
     fn grok_bot_is_the_declared_named_extra_metric() {

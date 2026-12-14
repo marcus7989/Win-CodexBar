@@ -52,6 +52,29 @@ mod tests {
     }
 
     #[test]
+    fn model_window_takes_the_engine_label() {
+        let usage =
+            UsageSnapshot::new(RateWindow::new(1.0)).with_model_specific(RateWindow::new(30.0));
+        let mut value = serde_json::to_value(usage).unwrap();
+        value["model_specific_label"] = "Sonnet".into();
+        let usage: UsageSnapshot = serde_json::from_value(value).unwrap();
+
+        let windows = serde_json::to_value(standard_windows(&usage, "Session", "Weekly")).unwrap();
+
+        assert_eq!(windows[1]["label"], "Sonnet");
+    }
+
+    #[test]
+    fn unnamed_model_window_names_no_model() {
+        let usage =
+            UsageSnapshot::new(RateWindow::new(1.0)).with_model_specific(RateWindow::new(30.0));
+
+        let windows = serde_json::to_value(standard_windows(&usage, "Session", "Weekly")).unwrap();
+
+        assert_eq!(windows[1]["label"], "Model");
+    }
+
+    #[test]
     fn snapshot_envelope_shape() {
         let payload = build_snapshot(&input(
             vec![provider_envelope(Ok(fetch_result(
@@ -220,6 +243,19 @@ mod tests {
             kinds,
             ["session", "weekly", "model", "tertiary", "reset-credits"]
         );
+    }
+
+    #[test]
+    fn antigravity_model_window_takes_the_engine_label() {
+        let mut envelope = antigravity_envelope(Vec::new());
+        if let Ok(result) = &mut envelope.fetch {
+            result.usage.model_specific = Some(RateWindow::new(30.0));
+            result.usage.model_specific_label = Some("Gemini Flash".to_string());
+        }
+        let payload = build_snapshot(&input(vec![envelope], DashboardIdentity::Redacted));
+        let windows = serde_json::to_value(payload).unwrap()["providers"][0]["windows"].clone();
+
+        assert_eq!(windows[1]["label"], "Gemini Flash");
     }
 
     fn antigravity_envelope(windows: Vec<NamedRateWindow>) -> ProviderFetchEnvelope {

@@ -353,6 +353,11 @@ fn parse_user_status_selects_summary_windows_and_keeps_the_rest() {
             "{models:?}: {actual:?}"
         );
         assert_eq!(titles, extras, "{models:?}");
+        assert_eq!(
+            snap.model_specific_label.as_deref(),
+            model_specific.map(|_| "Gemini Flash"),
+            "{models:?}"
+        );
     }
 }
 

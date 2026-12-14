@@ -386,6 +386,7 @@ fn snapshot_from_model_configs(model_configs: &[ModelConfig]) -> UsageSnapshot {
     }
     if let Some(ter) = tertiary {
         snapshot = snapshot.with_model_specific(ter);
+        snapshot.model_specific_label = Some("Gemini Flash".to_string());
     }
 
     // Upstream 0.50.1 #2963: selected configs occupy the canonical slots.
