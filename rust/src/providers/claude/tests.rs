@@ -889,6 +889,18 @@ fn claude_code_answers_before_the_browser_unless_a_cookie_was_asked_for() {
 }
 
 #[test]
+fn cli_probe_is_skipped_while_claude_code_is_signed_out() {
+    let ctx = |api_key: Option<&str>| FetchContext {
+        api_key: api_key.map(str::to_string),
+        ..FetchContext::default()
+    };
+    assert!(cli_probe_can_answer(&ctx(None), true));
+    assert!(cli_probe_can_answer(&ctx(Some("token")), false));
+    assert!(!cli_probe_can_answer(&ctx(Some(" ")), false));
+    assert!(!cli_probe_can_answer(&ctx(None), false));
+}
+
+#[test]
 fn auto_fetch_error_keeps_all_source_failures() {
     let err = claude_auto_fetch_error(vec![
         ("OAuth", ProviderError::OAuth("token expired".to_string())),

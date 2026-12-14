@@ -9,6 +9,7 @@
 
 ## [Windows] Unreleased
 
+- Claude Auto: while Claude Code is signed out the CLI probe is skipped instead of run (it took 50 to 75 s to find out it was signed out, VibeTV-shop/vibetv#1348).
 - Claude: switching the cookie source to Off deletes the cookie header saved from an earlier browser import (`claude-cookie.json` in the CodexBar data folder), so no browser cookie stays on disk. Manual keeps it, usable until it expires; a header you pasted yourself is not part of that file and stays.
 - Claude: the web source reads a browser only under the Automatic cookie source. With Manual (the default) or Off, `usage`, `diagnose` and every `serve` row skip the browser scan; before, Claude's automatic run copied browser cookie databases to a temp folder first. Claude's automatic order (OAuth, then CLI) is unchanged. Cookie source Off now also holds on those commands and rows for every provider, which take the routing the desktop refresh gives Off. Cookie-only providers (Cursor, Factory, ...) still read a browser under Manual, as before. With Off, Claude also neither loads nor sends the header saved from an earlier browser import; under Manual that header stays usable until it expires.
 - CLI: `codexbar account add` and `codexbar account update` read the token or cookie value from stdin with `--stdin` (like `config set-api-key --stdin`), so a session cookie never shows on a command line or in process telemetry. `--token <value>` still works; the two cannot be combined.
