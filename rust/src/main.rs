@@ -71,7 +71,14 @@ fn run(log_path: &Path) -> i32 {
         }
     };
 
-    dispatch_command(&rt, cli.command)
+    let usage = matches!(cli.command, Some(Commands::Usage(_)));
+    let code = dispatch_command(&rt, cli.command);
+    // A provider cut off at its deadline can leave a blocking probe behind.
+    // Dropping the runtime would wait for it and the caller would time out.
+    if usage {
+        rt.shutdown_background();
+    }
+    code
 }
 
 fn startup_log() -> String {
