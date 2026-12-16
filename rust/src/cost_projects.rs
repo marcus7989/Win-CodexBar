@@ -8,7 +8,9 @@ pub struct ProjectDays(BTreeMap<String, (String, BTreeMap<String, u64>)>);
 impl ProjectDays {
     /// Per-file day sums of the Codex scan that produced the report: no second
     /// read of the rollouts, and forks counted as the report counts them. Only
-    /// each file's first line is read, for its `cwd`.
+    /// each file's first line is read, for its `cwd`. Empty while the scan is
+    /// still catching up: the report can then be marked complete although these
+    /// files are not, and a project would show too few tokens.
     pub(crate) fn from_codex_cache(
         cache: &crate::core::CostUsageCache,
         summary: &crate::cost_scanner::CostSummary,
@@ -16,6 +18,9 @@ impl ProjectDays {
         let day = |date: Option<chrono::NaiveDate>| date.map(|d| d.format("%Y-%m-%d").to_string());
         let (start, end) = (day(summary.period_start), day(summary.period_end));
         let mut projects = Self::default();
+        if cache.codex_scan_incomplete {
+            return projects;
+        }
         for (path, file) in &cache.files {
             let days: Vec<(&String, u64)> = file
                 .days

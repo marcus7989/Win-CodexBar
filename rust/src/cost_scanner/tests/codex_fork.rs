@@ -339,3 +339,44 @@ fn fork_baseline_reset_fails_closed_instead_of_billing_fresh_usage() {
     assert!(child_usage.codex_unresolved_fork_parent);
     assert!(!summary.history_coverage_established);
 }
+
+#[test]
+fn project_totals_of_a_forked_session_match_the_report_totals() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let start = recent_codex_fixture_time() - Duration::seconds(30);
+    write_codex_fork_session_fixture(
+        &sessions,
+        "parent.jsonl",
+        "parent",
+        None,
+        start,
+        start,
+        &[100, 200],
+    );
+    // The child repeats the parent's 200 tokens and adds 60 of its own.
+    let forked = start + Duration::seconds(10);
+    write_codex_fork_session_fixture(
+        &sessions,
+        "child.jsonl",
+        "child",
+        Some("parent"),
+        forked,
+        forked + Duration::seconds(1),
+        &[200, 260],
+    );
+
+    let (summary, _, cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert_eq!(
+        summary.input_tokens, 260,
+        "the copied prefix is counted once"
+    );
+    let projects = crate::cost_projects::ProjectDays::from_codex_cache(&cache, &summary).to_json();
+    let total: u64 = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|project| project["totalTokens"].as_u64().unwrap())
+        .sum();
+    assert_eq!(total, summary.input_tokens + summary.output_tokens);
+}
