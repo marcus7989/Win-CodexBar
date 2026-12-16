@@ -148,6 +148,51 @@ fn replaced_fork_child_does_not_reuse_cached_identity() {
 }
 
 #[test]
+fn fork_parent_older_than_the_window_is_read_for_its_baseline() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let parent_id = "11111111-2222-3333-4444-555555555555";
+    let grandparent_id = "66666666-7777-8888-9999-000000000000";
+    let base = Utc::now() - Duration::hours(1);
+    // Both ancestors sit in date partitions far before the window.
+    for (id, forked_from, age, totals) in [
+        (grandparent_id, None, 90, [400_000].as_slice()),
+        (parent_id, Some(grandparent_id), 60, &[400_000, 1_000_000]),
+    ] {
+        let old = Utc::now() - Duration::days(age);
+        let name = format!("rollout-{}-{id}.jsonl", old.format("%Y-%m-%dT%H-%M-%S"));
+        let written = write_codex_fork_session_fixture(
+            &sessions,
+            &name,
+            id,
+            forked_from,
+            old,
+            old + Duration::seconds(1),
+            totals,
+        );
+        let old_dir = partition_dir(&sessions, old.with_timezone(&Local).date_naive());
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::rename(written, old_dir.join(&name)).unwrap();
+    }
+    write_codex_fork_session_fixture(
+        &sessions,
+        "child.jsonl",
+        "child-id",
+        Some(parent_id),
+        base + Duration::seconds(1),
+        base + Duration::seconds(2),
+        &[1_000_000, 1_000_140],
+    );
+
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    for _ in 0..2 {
+        let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+        assert!(summary.history_coverage_established);
+        assert_eq!(summary.input_tokens, 140);
+        assert!(cache.codex_pending_paths.is_empty());
+    }
+}
+
+#[test]
 fn missing_fork_parent_fails_closed_and_persists_pending() {
     let (_root, sessions, cache_root) = codex_scan_dirs();
     let base = Utc::now() - Duration::hours(1);

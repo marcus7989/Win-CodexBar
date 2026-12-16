@@ -180,6 +180,57 @@ fn resolve_codex_priority_evidence(
     resolution.validation_pending
 }
 
+/// A fork is billed above its parent's counters, and the parent can be older
+/// than the scan window. Queue such a parent (and its parents) too, unless the
+/// cache already holds it as it is on disk. Subagents keep their own inference,
+/// and a deleted parent stays unresolved.
+fn queue_codex_parents(
+    work_queue: &mut Vec<CodexPreparedCandidate>,
+    cache: &CostUsageCache,
+    sessions_dirs: &[PathBuf],
+) {
+    let cached_as_on_disk = |id: &String| {
+        cache.files.iter().any(|(path, usage)| {
+            usage.codex_session_id.as_ref() == Some(id)
+                && usage.parsed_bytes.unwrap_or(0) >= usage.size
+                && fs::metadata(path).is_ok_and(|metadata| {
+                    file_len_i64(&metadata) == usage.size
+                        && system_time_to_unix_ms(metadata.modified().ok()) == usage.mtime_unix_ms
+                })
+        })
+    };
+    let mut start = 0;
+    while start < work_queue.len() {
+        let missing: Vec<String> = work_queue[start..]
+            .iter()
+            .filter(|child| !child.session_metadata.is_subagent)
+            .filter_map(|child| child.session_metadata.forked_from_id.clone())
+            .filter(|id| {
+                !work_queue
+                    .iter()
+                    .any(|queued| queued.session_metadata.session_id.as_ref() == Some(id))
+                    && !cached_as_on_disk(id)
+            })
+            .collect();
+        start = work_queue.len();
+        if missing.is_empty() {
+            return;
+        }
+        for path in find_codex_rollouts(sessions_dirs, &missing) {
+            if work_queue.iter().any(|queued| queued.path == path) {
+                continue;
+            }
+            work_queue.push(CodexPreparedCandidate {
+                session_metadata: JsonlScanner::read_codex_session_metadata(&path)
+                    .unwrap_or_default(),
+                path,
+                lineage_gate: CodexLineageGate::Eligible,
+                parent_owner_expected: false,
+            });
+        }
+    }
+}
+
 pub(super) fn scan_codex_detailed_with_cache(
     scanner: &CostScanner,
     cancel: Option<&AtomicBool>,
@@ -366,6 +417,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         unprocessed.extend(cancelled_during_preparation);
         cached_lineage
     } else {
+        queue_codex_parents(&mut work_queue, &cache, &sessions_dirs);
         let (planner, unsafe_cached_paths) = CodexLineagePlanner::plan_candidates_by_lineage(
             &cache,
             &mut work_queue,
@@ -398,9 +450,17 @@ pub(super) fn scan_codex_detailed_with_cache(
             break;
         }
 
+        // A parent from before the window needs its counters from those days.
+        let in_window = is_codex_path_in_scan_window(&candidate.path, &sessions_dirs, scan_range);
+        let older_parent_range = (!in_window).then(|| CostUsageDayRange {
+            since_key: String::new(),
+            scan_since_key: String::new(),
+            until_key: scan_range.until_key.clone(),
+            scan_until_key: scan_range.scan_until_key.clone(),
+        });
         let outcome = scanner.parse_codex_file_bounded(
             &candidate.path,
-            scan_range,
+            older_parent_range.as_ref().unwrap_or(scan_range),
             &mut summary,
             &mut cache,
             cancel,

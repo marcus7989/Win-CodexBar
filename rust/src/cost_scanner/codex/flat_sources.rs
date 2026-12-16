@@ -47,6 +47,36 @@ fn codex_flat_dirs(sessions_dirs: &[PathBuf]) -> Vec<(PathBuf, usize)> {
     dirs
 }
 
+/// Rollouts named `...-<session id>.jsonl` for one of `ids`, of any date, under
+/// the sessions roots and their archives; one per file name. Only directory
+/// entries are read.
+pub(super) fn find_codex_rollouts(sessions_dirs: &[PathBuf], ids: &[String]) -> Vec<PathBuf> {
+    let suffixes: Vec<String> = ids.iter().map(|id| format!("-{id}.jsonl")).collect();
+    let mut dirs: Vec<PathBuf> = codex_flat_dirs(sessions_dirs)
+        .into_iter()
+        .rev()
+        .map(|(dir, _)| dir)
+        .collect();
+    let mut names = HashSet::new();
+    let mut found = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                dirs.push(entry.path());
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("rollout-")
+                && suffixes.iter().any(|suffix| name.ends_with(suffix))
+                && names.insert(name)
+            {
+                found.push(entry.path());
+            }
+        }
+    }
+    found
+}
+
 /// The Codex home a cached rollout belongs to: anywhere under its sessions
 /// root, or directly inside its archive.
 fn codex_home_of(path: &Path, sessions_dirs: &[PathBuf]) -> Option<usize> {
