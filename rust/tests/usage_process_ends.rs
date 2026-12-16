@@ -1,5 +1,5 @@
 //! A hanging Claude CLI probe runs in `spawn_blocking`. The process must still
-//! end once the per-provider deadline has answered, before a caller's 40 s.
+//! end once the command deadline has answered, before a caller's 40 s.
 
 use std::process::Command;
 use std::time::{Duration, Instant};

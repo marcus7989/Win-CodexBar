@@ -18,21 +18,16 @@ use crate::core::{
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
 
-/// Longest one provider may take, and longest all of them may take together.
-/// Without them one hanging provider holds back every answer. Both are needed:
-/// with more than three providers the later ones only start once a slot is
-/// free, and still have to finish before the command's own deadline.
-const PROVIDER_DEADLINE: Duration = Duration::from_secs(30);
+/// Longest the command waits for its providers. Without it one hanging
+/// provider holds back every answer.
 pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(35);
 
-/// `fetch`, or [`ProviderError::Timeout`] once it has used up `per_provider`
-/// or the command reached `command_deadline`.
+/// `fetch`, or [`ProviderError::Timeout`] if it has not answered by `deadline`.
 async fn within_deadline<T>(
-    per_provider: Duration,
-    command_deadline: Instant,
+    deadline: Instant,
     fetch: impl Future<Output = Result<T, ProviderError>>,
 ) -> Result<T, ProviderError> {
-    tokio::time::timeout_at(command_deadline.min(Instant::now() + per_provider), fetch)
+    tokio::time::timeout_at(deadline, fetch)
         .await
         .unwrap_or(Err(ProviderError::Timeout))
 }
@@ -192,12 +187,7 @@ pub async fn fetch_provider_result(
     if !account_projected && command.account.is_none() && !command.all_accounts {
         populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
     }
-    let mut result = within_deadline(
-        PROVIDER_DEADLINE,
-        command.deadline,
-        provider.fetch_usage(&ctx),
-    )
-    .await?;
+    let mut result = within_deadline(command.deadline, provider.fetch_usage(&ctx)).await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
         fut.await
@@ -372,16 +362,20 @@ mod deadline_tests {
     use super::*;
     use crate::cli::usage::parallel::fetch_in_selection_order;
 
-    /// Four providers, three slots: the first and the last never answer.
+    /// Times at 1/50. Five providers, three slots: the first two never answer,
+    /// the last one answers 31 s after the command started.
     #[tokio::test]
     async fn usage_deadline_leaves_the_other_providers_answered() {
-        let command_deadline = Instant::now() + Duration::from_millis(600);
+        let started = Instant::now();
+        let deadline = started + COMMAND_DEADLINE / 50;
+        let slow = started + Duration::from_secs(31) / 50;
         let rows = fetch_in_selection_order(&[0, 1, 2, 3, 4], |provider| async move {
-            within_deadline(Duration::from_millis(200), command_deadline, async move {
-                if provider == 0 || provider == 4 {
-                    std::future::pending::<()>().await;
+            within_deadline(deadline, async move {
+                match provider {
+                    0 | 1 => std::future::pending::<()>().await,
+                    4 => tokio::time::sleep_until(slow).await,
+                    _ => tokio::time::sleep(Duration::from_millis(5)).await,
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
                 Ok(provider)
             })
             .await
@@ -389,11 +383,10 @@ mod deadline_tests {
         .await;
 
         assert!(matches!(rows[0], Err(ProviderError::Timeout)));
-        assert!(matches!(rows[1], Ok(1)));
+        assert!(matches!(rows[1], Err(ProviderError::Timeout)));
         assert!(matches!(rows[2], Ok(2)));
-        // Started only after the hanging first one gave up its slot.
         assert!(matches!(rows[3], Ok(3)));
-        assert!(matches!(rows[4], Err(ProviderError::Timeout)));
-        assert!(Instant::now() < command_deadline + Duration::from_millis(100));
+        assert!(matches!(rows[4], Ok(4)));
+        assert!(Instant::now() < deadline + Duration::from_millis(100));
     }
 }
