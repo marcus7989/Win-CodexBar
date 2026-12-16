@@ -188,11 +188,10 @@ async fn run_with_settings(
         let with_projects = matches!(format, OutputFormat::Json) && !settings.hide_personal_info;
         let (summary, supported, token_history) = match provider {
             ProviderId::Codex => {
-                let summary = scanner.scan_codex();
+                let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
                 if with_projects {
-                    projects = crate::codex_workspaces::CodexWorkspacesIndex::new(days)
-                        .project_daily_tokens()
-                        .unwrap_or_default();
+                    projects =
+                        crate::cost_projects::ProjectDays::from_codex_cache(&cache, &summary);
                 }
                 (summary, true, None)
             }
@@ -233,8 +232,7 @@ async fn run_with_settings(
             supported,
             token_history,
             projects: (with_projects && matches!(provider, ProviderId::Codex | ProviderId::Claude))
-                .then(|| projects.to_json())
-                .filter(|list| list.as_array().is_some_and(|list| !list.is_empty())),
+                .then(|| projects.to_json()),
         });
     }
 

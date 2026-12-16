@@ -132,30 +132,6 @@ impl CodexWorkspacesIndex {
         Ok(sidecar.load_latest_snapshot(scope.scope_signature(), self.history_days)?)
     }
 
-    /// Tokens per project and local day, for `cost --json`.
-    pub(crate) fn project_daily_tokens(&self) -> Option<crate::cost_projects::ProjectDays> {
-        let scope = self.scope().ok()?;
-        let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
-        let range = self.history_range(today);
-        let mut projects = crate::cost_projects::ProjectDays::default();
-        for path in list_rollout_files(&scope, &range) {
-            let Some(parsed) = index_one_file(&path, &range) else {
-                continue;
-            };
-            let Some(cwd) = parsed.cwd.as_deref().filter(|cwd| !cwd.trim().is_empty()) else {
-                continue;
-            };
-            for (day, models) in &parsed.day_models {
-                let tokens = models
-                    .values()
-                    .map(|(input, _, output)| input + output)
-                    .sum();
-                projects.add_codex(cwd, day, tokens);
-            }
-        }
-        Some(projects)
-    }
-
     pub(super) fn load_snapshot_at<F>(
         &self,
         force_refresh: bool,
@@ -397,7 +373,7 @@ pub(super) fn list_rollout_files(
 }
 
 /// `(session id, cwd)` from the rollout's first line, else the file name.
-pub(super) fn rollout_session_id(path: &Path) -> Option<(String, Option<String>)> {
+pub(crate) fn rollout_session_id(path: &Path) -> Option<(String, Option<String>)> {
     let first_line = CodexRolloutFirstLineParser::read_first_line(path)?;
     if let Some(meta) = CodexRolloutFirstLineParser::parse(&first_line) {
         return Some((meta.session_id, meta.cwd));

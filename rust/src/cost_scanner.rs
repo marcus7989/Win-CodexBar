@@ -545,14 +545,14 @@ impl CostScanner {
                 if file_cwd.as_ref().is_none_or(|(known, _)| known != path) {
                     file_cwd = Some((path.to_path_buf(), first_cwd(path)));
                 }
-                if let Some((_, Some(cwd))) = &file_cwd {
+                if let Some((_, cwd)) = &file_cwd {
                     let day = today::day_key(
                         crate::cost_reporting_period::cost_bucket_zone().date(timestamp),
                     );
                     let tokens = [record.output, record.cache_create, record.cache_read]
                         .into_iter()
                         .fold(record.input, u64::saturating_add);
-                    projects.add_claude(cwd, &day, tokens);
+                    projects.add_claude(cwd.as_deref(), &day, tokens);
                 }
             }
             add_claude_record_to_summary(&mut summary, record)
