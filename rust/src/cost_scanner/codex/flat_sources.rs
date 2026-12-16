@@ -372,7 +372,7 @@ fn move_codex_cache_path(cache: &mut CostUsageCache, from: &str, to: &str) {
     }
 }
 
-fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
+pub(super) fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
     cache.files.remove(path);
     cache.codex_source_rows.remove(path);
     cache.codex_fork_rows.remove(path);

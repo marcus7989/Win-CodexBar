@@ -181,38 +181,46 @@ fn resolve_codex_priority_evidence(
 }
 
 /// A fork is billed above its parent's counters, and the parent can be older
-/// than the scan window. Queue such a parent (and its parents) too, unless the
-/// cache already holds it as it is on disk. Subagents keep their own inference,
-/// and a deleted parent stays unresolved.
+/// than the scan window. Queue each ancestor the cache does not hold as it is
+/// on disk. Subagents keep their own inference, and a deleted parent stays
+/// unresolved.
 fn queue_codex_parents(
     work_queue: &mut Vec<CodexPreparedCandidate>,
-    cache: &CostUsageCache,
+    cache: &mut CostUsageCache,
     sessions_dirs: &[PathBuf],
 ) {
-    let cached_as_on_disk = |id: &String| {
-        cache.files.iter().any(|(path, usage)| {
-            usage.codex_session_id.as_ref() == Some(id)
-                && usage.parsed_bytes.unwrap_or(0) >= usage.size
-                && fs::metadata(path).is_ok_and(|metadata| {
-                    file_len_i64(&metadata) == usage.size
-                        && system_time_to_unix_ms(metadata.modified().ok()) == usage.mtime_unix_ms
-                })
-        })
-    };
-    let mut start = 0;
-    while start < work_queue.len() {
-        let missing: Vec<String> = work_queue[start..]
-            .iter()
-            .filter(|child| !child.session_metadata.is_subagent)
-            .filter_map(|child| child.session_metadata.forked_from_id.clone())
-            .filter(|id| {
-                !work_queue
-                    .iter()
-                    .any(|queued| queued.session_metadata.session_id.as_ref() == Some(id))
-                    && !cached_as_on_disk(id)
+    let as_on_disk = |path: &str, usage: &CostUsageFileUsage| {
+        usage.parsed_bytes.unwrap_or(0) >= usage.size
+            && fs::metadata(path).is_ok_and(|metadata| {
+                file_len_i64(&metadata) == usage.size
+                    && system_time_to_unix_ms(metadata.modified().ok()) == usage.mtime_unix_ms
             })
-            .collect();
-        start = work_queue.len();
+    };
+    let parent_of = |candidate: &CodexPreparedCandidate| {
+        (!candidate.session_metadata.is_subagent)
+            .then(|| candidate.session_metadata.forked_from_id.clone())
+            .flatten()
+    };
+    let mut wanted: Vec<String> = work_queue.iter().filter_map(parent_of).collect();
+    let mut seen = HashSet::new();
+    while !wanted.is_empty() {
+        let mut missing = Vec::new();
+        while let Some(id) = wanted.pop() {
+            let queued = |candidate: &CodexPreparedCandidate| {
+                candidate.session_metadata.session_id.as_ref() == Some(&id)
+            };
+            if !seen.insert(id.clone()) || work_queue.iter().any(queued) {
+                continue;
+            }
+            let cached = cache.files.iter().find(|(path, usage)| {
+                usage.codex_session_id.as_ref() == Some(&id) && as_on_disk(path, usage)
+            });
+            match cached {
+                // An unchanged parent can hang on a grandparent that grew.
+                Some((_, usage)) => wanted.extend(usage.codex_forked_from_id.clone()),
+                None => missing.push(id),
+            }
+        }
         if missing.is_empty() {
             return;
         }
@@ -220,13 +228,29 @@ fn queue_codex_parents(
             if work_queue.iter().any(|queued| queued.path == path) {
                 continue;
             }
-            work_queue.push(CodexPreparedCandidate {
-                session_metadata: JsonlScanner::read_codex_session_metadata(&path)
-                    .unwrap_or_default(),
+            let session_metadata =
+                JsonlScanner::read_codex_session_metadata(&path).unwrap_or_default();
+            // A moved parent would otherwise own its id twice.
+            let moved: Vec<String> = cache
+                .files
+                .iter()
+                .filter(|(old, usage)| {
+                    usage.codex_session_id == session_metadata.session_id
+                        && !Path::new(old).exists()
+                })
+                .map(|(old, _)| old.clone())
+                .collect();
+            for old in moved {
+                drop_codex_cache_path(cache, &old);
+            }
+            let candidate = CodexPreparedCandidate {
+                session_metadata,
                 path,
                 lineage_gate: CodexLineageGate::Eligible,
                 parent_owner_expected: false,
-            });
+            };
+            wanted.extend(parent_of(&candidate));
+            work_queue.push(candidate);
         }
     }
 }
@@ -417,7 +441,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         unprocessed.extend(cancelled_during_preparation);
         cached_lineage
     } else {
-        queue_codex_parents(&mut work_queue, &cache, &sessions_dirs);
+        queue_codex_parents(&mut work_queue, &mut cache, &sessions_dirs);
         let (planner, unsafe_cached_paths) = CodexLineagePlanner::plan_candidates_by_lineage(
             &cache,
             &mut work_queue,
