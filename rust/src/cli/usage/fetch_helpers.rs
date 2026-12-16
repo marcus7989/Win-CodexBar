@@ -1,5 +1,10 @@
 //! Fetch plumbing shared by the text, JSON, and toon output paths.
 
+use std::future::Future;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
 use super::UsageCommand;
 use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
@@ -7,11 +12,30 @@ use super::render::{
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::cli_usage_cache;
 use crate::core::{
-    ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
-    TokenAccountSupport, apply_cookie_off, instantiate_provider,
+    ProviderError, ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride,
+    TokenAccountStore, TokenAccountSupport, apply_cookie_off, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
+
+/// Longest one provider may take, and longest all of them may take together.
+/// Without them one hanging provider holds back every answer. Both are needed:
+/// with more than three providers the later ones only start once a slot is
+/// free, and still have to finish before the command's own deadline.
+const PROVIDER_DEADLINE: Duration = Duration::from_secs(30);
+pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(35);
+
+/// `fetch`, or [`ProviderError::Timeout`] once it has used up `per_provider`
+/// or the command reached `command_deadline`.
+async fn within_deadline<T>(
+    per_provider: Duration,
+    command_deadline: Instant,
+    fetch: impl Future<Output = Result<T, ProviderError>>,
+) -> Result<T, ProviderError> {
+    tokio::time::timeout_at(command_deadline.min(Instant::now() + per_provider), fetch)
+        .await
+        .unwrap_or(Err(ProviderError::Timeout))
+}
 
 /// `source_label_suffix` is appended to the source label of the usage that
 /// answers (for example ` (claude-swap fallback)`); pass `""` for none.
@@ -168,7 +192,12 @@ pub async fn fetch_provider_result(
     if !account_projected && command.account.is_none() && !command.all_accounts {
         populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
     }
-    let mut result = provider.fetch_usage(&ctx).await?;
+    let mut result = within_deadline(
+        PROVIDER_DEADLINE,
+        command.deadline,
+        provider.fetch_usage(&ctx),
+    )
+    .await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
         fut.await
@@ -336,4 +365,35 @@ pub(super) fn find_token_account<'a>(
         "Account '{}' not found. Use 'codexbar account list <provider>' to see accounts.",
         account_ref
     )
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+    use crate::cli::usage::parallel::fetch_in_selection_order;
+
+    /// Four providers, three slots: the first and the last never answer.
+    #[tokio::test]
+    async fn usage_deadline_leaves_the_other_providers_answered() {
+        let command_deadline = Instant::now() + Duration::from_millis(600);
+        let rows = fetch_in_selection_order(&[0, 1, 2, 3, 4], |provider| async move {
+            within_deadline(Duration::from_millis(200), command_deadline, async move {
+                if provider == 0 || provider == 4 {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(provider)
+            })
+            .await
+        })
+        .await;
+
+        assert!(matches!(rows[0], Err(ProviderError::Timeout)));
+        assert!(matches!(rows[1], Ok(1)));
+        assert!(matches!(rows[2], Ok(2)));
+        // Started only after the hanging first one gave up its slot.
+        assert!(matches!(rows[3], Ok(3)));
+        assert!(matches!(rows[4], Err(ProviderError::Timeout)));
+        assert!(Instant::now() < command_deadline + Duration::from_millis(100));
+    }
 }

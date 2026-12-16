@@ -227,6 +227,8 @@ struct UsageCommand {
     /// `CLIRenderer.computePace(weeklyWorkDays:)`).
     weekly_work_days: Option<u8>,
     ctx: FetchContext,
+    /// Every provider has answered by then, or gets an error row.
+    deadline: tokio::time::Instant,
     /// The user shares the app's usage with the CLI
     /// ([crate::cli_usage_cache::cli_opted_in]).
     app_cache_opted_in: bool,
@@ -280,6 +282,7 @@ impl UsageCommand {
             all_accounts: args.all_accounts,
             weekly_work_days: None,
             ctx: build_usage_fetch_context(&args, source_mode),
+            deadline: tokio::time::Instant::now() + fetch_helpers::COMMAND_DEADLINE,
             app_cache_opted_in: false,
             app_cache_path: None,
         })
