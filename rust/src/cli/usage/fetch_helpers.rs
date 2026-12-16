@@ -18,15 +18,18 @@ use crate::core::{
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
 
-/// Longest the command waits for its providers. Without it one hanging
+/// Longest the command waits for several providers. Without it one hanging
 /// provider holds back every answer.
 pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(35);
 
 /// `fetch`, or [`ProviderError::Timeout`] if it has not answered by `deadline`.
 async fn within_deadline<T>(
-    deadline: Instant,
+    deadline: Option<Instant>,
     fetch: impl Future<Output = Result<T, ProviderError>>,
 ) -> Result<T, ProviderError> {
+    let Some(deadline) = deadline else {
+        return fetch.await;
+    };
     tokio::time::timeout_at(deadline, fetch)
         .await
         .unwrap_or(Err(ProviderError::Timeout))
@@ -370,7 +373,7 @@ mod deadline_tests {
         let deadline = started + COMMAND_DEADLINE / 50;
         let slow = started + Duration::from_secs(31) / 50;
         let rows = fetch_in_selection_order(&[0, 1, 2, 3, 4], |provider| async move {
-            within_deadline(deadline, async move {
+            within_deadline(Some(deadline), async move {
                 match provider {
                     0 | 1 => std::future::pending::<()>().await,
                     4 => tokio::time::sleep_until(slow).await,
@@ -388,5 +391,19 @@ mod deadline_tests {
         assert!(matches!(rows[3], Ok(3)));
         assert!(matches!(rows[4], Ok(4)));
         assert!(Instant::now() < deadline + Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn usage_deadline_none_lets_a_slow_provider_answer() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok(1)
+        };
+        let passed = Instant::now() + Duration::from_millis(10);
+        assert!(matches!(within_deadline(None, slow()).await, Ok(1)));
+        assert!(matches!(
+            within_deadline(Some(passed), slow()).await,
+            Err(ProviderError::Timeout)
+        ));
     }
 }

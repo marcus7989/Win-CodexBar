@@ -331,6 +331,21 @@ fn plain_usage_queries_the_enabled_providers() {
 }
 
 #[test]
+fn only_several_providers_get_a_deadline() {
+    let deadline = |provider: &str| {
+        let args = UsageArgs {
+            provider: Some(provider.to_string()),
+            ..Default::default()
+        };
+        UsageCommand::from_args_with(args, no_settings_read)
+            .unwrap()
+            .deadline
+    };
+    assert!(deadline("claude").is_none());
+    assert!(deadline("both").is_some());
+}
+
+#[test]
 fn account_requires_one_provider_including_the_enabled_default() {
     let with_account = || UsageArgs {
         account: Some("work".to_string()),
