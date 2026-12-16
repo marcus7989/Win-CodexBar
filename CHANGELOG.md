@@ -9,6 +9,7 @@
 
 ## [Windows] Unreleased
 
+- Antigravity: Windows no longer runs `agy -p /usage`, and no longer creates the empty `rundll32.exe` that kept that report from opening a browser (endpoint protection reads it as a disguise, VibeTV-shop/vibetv#1271). Without a running Antigravity, a PC whose `agy` is 1.2.2 or newer has no live Antigravity usage from the CLI; saved Google sign-in and offline history are used as before.
 - CLI: `config cookie-source <provider|all> [off|auto|default]` sets, or with no value reports, whether a provider (or every provider that may read a browser, Hugging Face's optional wallet read included) may read browser cookies. Switching Claude to `off` deletes its saved browser cookie header like the Settings window does; `default` drops the saved choice (an earlier single choice does not come back).
 - Claude: switching the cookie source to Off deletes the cookie header saved from an earlier browser import (`claude-cookie.json` in the CodexBar data folder), so no browser cookie stays on disk. Manual keeps it, usable until it expires; a header you pasted yourself is not part of that file and stays.
 - Claude Auto: while Claude Code is signed out the CLI probe is skipped instead of run (it took 50 to 75 s to find out it was signed out, VibeTV-shop/vibetv#1348).
