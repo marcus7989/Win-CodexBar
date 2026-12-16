@@ -17,6 +17,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use indexer::main_worktree_root;
 pub use indexer::{CodexLocalDataScope, CodexWorkspacesIndex, IndexError, project_identity};
 pub use session_details::{
     CodexSessionDetails, CodexSessionRequest, CodexSessionTurn, SESSION_DETAIL_MAX_BYTES,

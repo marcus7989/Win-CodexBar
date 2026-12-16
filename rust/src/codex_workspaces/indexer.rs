@@ -132,6 +132,30 @@ impl CodexWorkspacesIndex {
         Ok(sidecar.load_latest_snapshot(scope.scope_signature(), self.history_days)?)
     }
 
+    /// Tokens per project and local day, for `cost --json`.
+    pub(crate) fn project_daily_tokens(&self) -> Option<crate::cost_projects::ProjectDays> {
+        let scope = self.scope().ok()?;
+        let today = crate::cost_reporting_period::cost_bucket_zone().date(Utc::now());
+        let range = self.history_range(today);
+        let mut projects = crate::cost_projects::ProjectDays::default();
+        for path in list_rollout_files(&scope, &range) {
+            let Some(parsed) = index_one_file(&path, &range) else {
+                continue;
+            };
+            let Some(cwd) = parsed.cwd.as_deref().filter(|cwd| !cwd.trim().is_empty()) else {
+                continue;
+            };
+            for (day, models) in &parsed.day_models {
+                let tokens = models
+                    .values()
+                    .map(|(input, _, output)| input + output)
+                    .sum();
+                projects.add_codex(cwd, day, tokens);
+            }
+        }
+        Some(projects)
+    }
+
     pub(super) fn load_snapshot_at<F>(
         &self,
         force_refresh: bool,
@@ -788,6 +812,27 @@ fn resolve_project_root(cwd: &Path) -> PathBuf {
             _ => return cwd.to_path_buf(),
         }
     }
+}
+
+/// A linked worktree's `.git` is a file naming its admin directory, whose
+/// `commondir` leads back to the main repository's `.git`.
+pub(crate) fn main_worktree_root(dot_git: &Path) -> Option<PathBuf> {
+    let pointer = std::fs::read_to_string(dot_git).ok()?;
+    let admin = dot_git
+        .parent()?
+        .join(pointer.strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(admin.join("commondir")).ok()?;
+    let mut git_dir = PathBuf::new();
+    for part in admin.join(common.trim()).components() {
+        match part {
+            std::path::Component::ParentDir => {
+                git_dir.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => git_dir.push(other),
+        }
+    }
+    (git_dir.file_name()? == ".git").then(|| git_dir.parent().map(Path::to_path_buf))?
 }
 
 fn scope_fingerprint(value: &str) -> String {

@@ -520,7 +520,19 @@ impl CostScanner {
         cancel: Option<&AtomicBool>,
         include_pi_sessions: bool,
     ) -> CostSummary {
+        self.scan_claude_into(cancel, include_pi_sessions, None)
+    }
+
+    /// [`Self::scan_claude_with_cancel_and_pi_sessions`], also filling tokens per
+    /// project and day from the same de-duplicated records.
+    pub(crate) fn scan_claude_into(
+        &self,
+        cancel: Option<&AtomicBool>,
+        include_pi_sessions: bool,
+        mut projects: Option<&mut crate::cost_projects::ProjectDays>,
+    ) -> CostSummary {
         let mut summary = CostSummary::default();
+        let mut file_cwd: Option<(PathBuf, Option<String>)> = None;
         let now = Utc::now();
         let window = self.claude_window(now);
         let cutoff = window.cutoff;
@@ -528,7 +540,21 @@ impl CostScanner {
         summary.period_start = Some(window.start);
         summary.period_end = Some(window.end);
 
-        let walk = self.walk_claude_records(&cutoff, cancel, |record| {
+        let walk = self.walk_claude_records_by_file(&cutoff, cancel, |path, record| {
+            if let (Some(projects), Some(timestamp)) = (projects.as_deref_mut(), record.timestamp) {
+                if file_cwd.as_ref().is_none_or(|(known, _)| known != path) {
+                    file_cwd = Some((path.to_path_buf(), first_cwd(path)));
+                }
+                if let Some((_, Some(cwd))) = &file_cwd {
+                    let day = today::day_key(
+                        crate::cost_reporting_period::cost_bucket_zone().date(timestamp),
+                    );
+                    let tokens = [record.output, record.cache_create, record.cache_read]
+                        .into_iter()
+                        .fold(record.input, u64::saturating_add);
+                    projects.add_claude(cwd, &day, tokens);
+                }
+            }
             add_claude_record_to_summary(&mut summary, record)
         });
         summary.sessions_count = walk.files_with_usage;
@@ -728,6 +754,15 @@ impl CostScanner {
         cancel: Option<&AtomicBool>,
         mut on_record: impl FnMut(&ClaudeUsageRecord) -> bool,
     ) -> ClaudeRecordWalk {
+        self.walk_claude_records_by_file(cutoff, cancel, |_, record| on_record(record))
+    }
+
+    fn walk_claude_records_by_file(
+        &self,
+        cutoff: &DateTime<Utc>,
+        cancel: Option<&AtomicBool>,
+        mut on_record: impl FnMut(&Path, &ClaudeUsageRecord) -> bool,
+    ) -> ClaudeRecordWalk {
         let roots = self.claude_projects_roots();
         let mut walk = ClaudeRecordWalk {
             roots_present: !roots.paths.is_empty(),
@@ -749,7 +784,7 @@ impl CostScanner {
                     &mut pricing,
                     &mut walk.incomplete,
                     |record| {
-                        if !on_record(record) || record.timestamp.is_none() {
+                        if !on_record(path, record) || record.timestamp.is_none() {
                             aggregation_failures = aggregation_failures.saturating_add(1);
                         }
                     },
@@ -881,4 +916,30 @@ where
         }
         Err(_) => 1,
     }
+}
+
+/// The working directory a Claude transcript was recorded in: its first `cwd`.
+fn first_cwd(path: &Path) -> Option<String> {
+    use std::io::BufRead;
+    // A subagent transcript (`<session>/subagents/…`) belongs to its session's project.
+    let parent = path
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "subagents"))
+        .and_then(|dir| dir.parent())
+        .map(|session| session.with_extension("jsonl"));
+    if let Some(cwd) = parent.as_deref().and_then(first_cwd) {
+        return Some(cwd);
+    }
+    let file = std::fs::File::open(path).ok()?;
+    std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            if !line.contains("\"cwd\"") {
+                return None;
+            }
+            let value: serde_json::Value = serde_json::from_str(&line).ok()?;
+            let cwd = value.get("cwd")?.as_str()?.trim();
+            (!cwd.is_empty()).then(|| cwd.to_string())
+        })
 }

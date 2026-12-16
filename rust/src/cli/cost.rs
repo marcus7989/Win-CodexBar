@@ -184,14 +184,24 @@ async fn run_with_settings(
     let mut results: Vec<CostResult> = Vec::new();
 
     for provider in providers.as_list() {
+        let mut projects = crate::cost_projects::ProjectDays::default();
+        let with_projects = matches!(format, OutputFormat::Json) && !settings.hide_personal_info;
         let (summary, supported, token_history) = match provider {
-            ProviderId::Codex => (scanner.scan_codex(), true, None),
+            ProviderId::Codex => {
+                let summary = scanner.scan_codex();
+                if with_projects {
+                    projects = crate::codex_workspaces::CodexWorkspacesIndex::new(days)
+                        .project_daily_tokens()
+                        .unwrap_or_default();
+                }
+                (summary, true, None)
+            }
             ProviderId::Claude => {
-                let summary = if pi_selected || args.provider_native_only {
-                    scanner.scan_claude_with_cancel_and_pi_sessions(None, false)
-                } else {
-                    scanner.scan_claude()
-                };
+                let summary = scanner.scan_claude_into(
+                    None,
+                    !(pi_selected || args.provider_native_only),
+                    with_projects.then_some(&mut projects),
+                );
                 (summary, true, None)
             }
             ProviderId::Pi => (scanner.scan_pi(), true, None),
@@ -222,6 +232,9 @@ async fn run_with_settings(
             summary,
             supported,
             token_history,
+            projects: (with_projects && matches!(provider, ProviderId::Codex | ProviderId::Claude))
+                .then(|| projects.to_json())
+                .filter(|list| list.as_array().is_some_and(|list| !list.is_empty())),
         });
     }
 
@@ -257,6 +270,7 @@ struct CostResult {
     summary: CostSummary,
     supported: bool,
     token_history: Option<crate::spend_contract::LocalTokenHistorySummary>,
+    projects: Option<serde_json::Value>,
 }
 
 /// Appends one formatted line to a text report buffer.
@@ -625,6 +639,9 @@ fn build_json_payloads(
                     for (key, value) in extension.json_fields(&r.summary) {
                         object.insert(key.to_string(), value);
                     }
+                }
+                if let Some(projects) = &r.projects {
+                    payload["projects"] = projects.clone();
                 }
                 stamp_period(&mut payload, period);
                 payload
