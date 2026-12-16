@@ -49,6 +49,21 @@ const ACCOUNT_FETCH_TIMEOUT: Duration = Duration::from_secs(75);
 /// fan-out of `codexbar usage` (`MAX_CONCURRENT_PROVIDER_FETCHES`).
 const MAX_CONCURRENT_ACCOUNT_FETCHES: usize = 3;
 
+/// Context of a provider without a token-account plan. Like `usage` and serve
+/// `/usage`, it carries the key saved by `config set-api-key`; a default
+/// context alone left the provider "API key not found" (VibeTV #1394).
+fn default_provider_context(
+    provider_id: ProviderId,
+    settings: &Settings,
+    api_keys: &ApiKeys,
+) -> FetchContext {
+    let mut ctx = FetchContext::default();
+    ctx.api_key = api_keys.get(provider_id.cli_name()).map(str::to_owned);
+    populate_api_region_from_settings(provider_id, settings, &mut ctx);
+    apply_cookie_off(provider_id, settings, &mut ctx);
+    ctx
+}
+
 /// Collects the stable dashboard-v1 payload independently of its transport
 /// (upstream `DashboardSnapshotProducer.live` analog): `codexbar serve` wraps
 /// it in the authenticated + cached route, `codexbar dashboard` runs it once.
@@ -106,6 +121,7 @@ impl SnapshotProducer {
         let provider_ids: Vec<ProviderId> = settings.get_enabled_provider_ids();
         let deadline = self.fetch_timeout.map(BuildDeadline::starting_now);
 
+        let api_keys = ApiKeys::load();
         let mut account_plans = if self.all_accounts {
             plan_token_accounts(&provider_ids, &settings)
         } else {
@@ -153,10 +169,7 @@ impl SnapshotProducer {
                     };
                     let fetch_timeout = self.fetch_timeout;
                     let ctx = settings_ctx.unwrap_or_else(|| {
-                        let mut ctx = FetchContext::default();
-                        populate_api_region_from_settings(provider_id, &settings, &mut ctx);
-                        apply_cookie_off(provider_id, &settings, &mut ctx);
-                        ctx
+                        default_provider_context(provider_id, &settings, &api_keys)
                     });
                     set.spawn(async move {
                         (
@@ -768,6 +781,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_context_carries_the_stored_api_key() {
+        let mut keys = ApiKeys::default();
+        keys.set("openaiapi", "stored-key", None);
+        let settings = Settings::default();
+        let ctx = default_provider_context(ProviderId::OpenAIApi, &settings, &keys);
+        assert_eq!(ctx.api_key.as_deref(), Some("stored-key"));
+        let ctx = default_provider_context(ProviderId::OpenAIApi, &settings, &ApiKeys::default());
+        assert_eq!(ctx.api_key, None);
+    }
 
     #[test]
     fn producer_defaults_to_redacted_identity() {
