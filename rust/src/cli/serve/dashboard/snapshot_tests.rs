@@ -136,6 +136,11 @@ mod tests {
     fn window_boundaries_and_unknown_usage_remain_distinguishable() {
         let mut usage = UsageSnapshot::new(RateWindow::new(0.0));
         usage.secondary = Some(RateWindow::new(100.0));
+        let mut cost = RateWindow::new(100.0);
+        cost.is_informational = true;
+        usage
+            .extra_rate_windows
+            .push(NamedRateWindow::new("cost", "Cost", cost));
         usage.model_specific =
             Some(RateWindow::with_details(0.0, None, None, None).with_usage_known(false));
         let payload = build_snapshot(&input(
@@ -158,6 +163,8 @@ mod tests {
         assert_eq!(windows[2]["usedPercent"], 0.0);
         assert_eq!(windows[2]["remainingPercent"], 100.0);
         assert_eq!(windows[2]["usageKnown"], false);
+        assert_eq!(windows[3]["kind"], "cost");
+        assert_eq!(windows[3]["usageKnown"], false);
     }
 
     #[test]
@@ -243,6 +250,9 @@ mod tests {
             kinds,
             ["session", "weekly", "model", "tertiary", "reset-credits"]
         );
+        assert_eq!(windows[4]["usedPercent"], 0.0);
+        assert!(windows[4]["resetAt"].is_null());
+        assert!(windows[4].get("usageKnown").is_none());
     }
 
     #[test]
