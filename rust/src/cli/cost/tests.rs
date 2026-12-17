@@ -18,6 +18,7 @@ fn json_output_emits_a16_and_f18_fields() {
         summary,
         supported: true,
         token_history: None,
+        projects: None,
     };
 
     // Capture stdout
@@ -64,6 +65,7 @@ fn json_output_a16_null_for_non_codex() {
         summary,
         supported: true,
         token_history: None,
+        projects: None,
     };
 
     // For non-codex, historyCoverageIsEstablished should be null.
@@ -86,6 +88,7 @@ fn json_output_emits_incomplete_request_count_only_when_positive() {
         },
         supported: true,
         token_history: None,
+        projects: None,
     };
     let payloads = build_json_payloads(
         &[make(3), make(0)],
@@ -285,6 +288,7 @@ fn json_payload_carries_period_identity_and_totals() {
         summary,
         supported: true,
         token_history: None,
+        projects: None,
     }];
     let settings = Settings::default();
     let payloads = build_json_payloads(&results, CostReportingPeriod::MonthToDate, 12, &settings);
@@ -311,6 +315,7 @@ fn token_history_payload_is_stamped_with_the_period() {
         display_name: "Antigravity".to_string(),
         summary: CostSummary::default(),
         supported: true,
+        projects: None,
         token_history: Some(LocalTokenHistorySummary {
             total_tokens: 3,
             session_count: 1,
@@ -435,6 +440,7 @@ fn opencodego_with_unknown_glm_tokens() -> CostResult {
         },
         supported: true,
         token_history: None,
+        projects: None,
     }
 }
 

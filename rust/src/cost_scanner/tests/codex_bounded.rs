@@ -359,3 +359,32 @@ fn paused_scan_without_previous_report_reports_only_the_requested_days() {
     assert_eq!(month_summary.output_tokens, 60);
     assert!(today_summary.total_cost_usd < month_summary.total_cost_usd);
 }
+
+/// Project id-less totals of one scan, as `cost --json` emits them.
+fn projects_of(cache: &CostUsageCache, summary: &CostSummary) -> serde_json::Value {
+    crate::cost_projects::ProjectDays::from_codex_cache(cache, summary).to_json()
+}
+
+#[test]
+fn partial_scan_lists_no_projects_until_the_cache_is_complete() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_codex_session_fixture(&sessions, "a-older.jsonl", 100);
+    write_codex_session_fixture(&sessions, "z-newer.jsonl", 200);
+    let mut options = CostScanOptions::app_driven();
+    options.codex_candidate_limit = 1;
+    let scanner = CostScanner::new(7)
+        .with_options(options)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions]);
+
+    let (first, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert!(cache.codex_scan_incomplete);
+    assert_eq!(projects_of(&cache, &first), serde_json::json!([]));
+
+    let (second, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert!(!cache.codex_scan_incomplete);
+    assert_eq!(
+        projects_of(&cache, &second)[0]["totalTokens"],
+        second.input_tokens + second.output_tokens
+    );
+}

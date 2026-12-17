@@ -22,6 +22,7 @@ fn result(provider: ProviderId, summary: CostSummary, supported: bool) -> CostRe
         summary,
         supported,
         token_history: None,
+        projects: None,
     }
 }
 
