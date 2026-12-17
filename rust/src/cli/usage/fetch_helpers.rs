@@ -1,5 +1,10 @@
 //! Fetch plumbing shared by the text, JSON, and toon output paths.
 
+use std::future::Future;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
 use super::UsageCommand;
 use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
@@ -7,11 +12,28 @@ use super::render::{
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::cli_usage_cache;
 use crate::core::{
-    ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
-    TokenAccountSupport, apply_cookie_off, instantiate_provider,
+    ProviderError, ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride,
+    TokenAccountStore, TokenAccountSupport, apply_cookie_off, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
+
+/// Longest the command waits for several providers. Without it one hanging
+/// provider holds back every answer.
+pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(35);
+
+/// `fetch`, or [`ProviderError::Timeout`] if it has not answered by `deadline`.
+async fn within_deadline<T>(
+    deadline: Option<Instant>,
+    fetch: impl Future<Output = Result<T, ProviderError>>,
+) -> Result<T, ProviderError> {
+    let Some(deadline) = deadline else {
+        return fetch.await;
+    };
+    tokio::time::timeout_at(deadline, fetch)
+        .await
+        .unwrap_or(Err(ProviderError::Timeout))
+}
 
 /// `source_label_suffix` is appended to the source label of the usage that
 /// answers (for example ` (claude-swap fallback)`); pass `""` for none.
@@ -168,7 +190,7 @@ pub async fn fetch_provider_result(
     if !account_projected && command.account.is_none() && !command.all_accounts {
         populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
     }
-    let mut result = provider.fetch_usage(&ctx).await?;
+    let mut result = within_deadline(command.deadline, provider.fetch_usage(&ctx)).await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
         fut.await
@@ -336,4 +358,52 @@ pub(super) fn find_token_account<'a>(
         "Account '{}' not found. Use 'codexbar account list <provider>' to see accounts.",
         account_ref
     )
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+    use crate::cli::usage::parallel::fetch_in_selection_order;
+
+    /// Times at 1/50. Five providers, three slots: the first two never answer,
+    /// the last one answers 31 s after the command started.
+    #[tokio::test]
+    async fn usage_deadline_leaves_the_other_providers_answered() {
+        let started = Instant::now();
+        let deadline = started + COMMAND_DEADLINE / 50;
+        let slow = started + Duration::from_secs(31) / 50;
+        let rows = fetch_in_selection_order(&[0, 1, 2, 3, 4], |provider| async move {
+            within_deadline(Some(deadline), async move {
+                match provider {
+                    0 | 1 => std::future::pending::<()>().await,
+                    4 => tokio::time::sleep_until(slow).await,
+                    _ => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+                Ok(provider)
+            })
+            .await
+        })
+        .await;
+
+        assert!(matches!(rows[0], Err(ProviderError::Timeout)));
+        assert!(matches!(rows[1], Err(ProviderError::Timeout)));
+        assert!(matches!(rows[2], Ok(2)));
+        assert!(matches!(rows[3], Ok(3)));
+        assert!(matches!(rows[4], Ok(4)));
+        assert!(Instant::now() < deadline + Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn usage_deadline_none_lets_a_slow_provider_answer() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok(1)
+        };
+        let passed = Instant::now() + Duration::from_millis(10);
+        assert!(matches!(within_deadline(None, slow()).await, Ok(1)));
+        assert!(matches!(
+            within_deadline(Some(passed), slow()).await,
+            Err(ProviderError::Timeout)
+        ));
+    }
 }

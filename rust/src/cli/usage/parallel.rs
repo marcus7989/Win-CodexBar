@@ -96,21 +96,24 @@ where
     F: Fn(I) -> Fut,
     Fut: Future<Output = T>,
 {
-    futures::stream::iter(items.iter().copied())
-        .map(|item| {
+    let mut captured: Vec<_> = futures::stream::iter(items.iter().copied().enumerate())
+        .map(|(index, item)| {
             let buffer = DiagnosticBuffer::default();
             let fut = fetch(item);
             async move {
                 let value = fut
                     .with_subscriber(logging::capture_dispatch(&buffer))
                     .await;
-                (value, buffer.contents())
+                (index, (value, buffer.contents()))
             }
         })
-        // `buffered` keeps item order and bounds the in-flight futures.
-        .buffered(MAX_CONCURRENT_PROVIDER_FETCHES)
+        // Unordered, so a finished fetch frees its slot even while an earlier
+        // one hangs; the sort below restores item order.
+        .buffer_unordered(MAX_CONCURRENT_PROVIDER_FETCHES)
         .collect()
-        .await
+        .await;
+    captured.sort_by_key(|(index, _)| *index);
+    captured.into_iter().map(|(_, row)| row).collect()
 }
 
 #[cfg(test)]

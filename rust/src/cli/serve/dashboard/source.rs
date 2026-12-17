@@ -57,8 +57,10 @@ fn default_provider_context(
     settings: &Settings,
     api_keys: &ApiKeys,
 ) -> FetchContext {
-    let mut ctx = FetchContext::default();
-    ctx.api_key = api_keys.get(provider_id.cli_name()).map(str::to_owned);
+    let mut ctx = FetchContext {
+        api_key: api_keys.get(provider_id.cli_name()).map(str::to_owned),
+        ..FetchContext::default()
+    };
     populate_api_region_from_settings(provider_id, settings, &mut ctx);
     apply_cookie_off(provider_id, settings, &mut ctx);
     ctx
