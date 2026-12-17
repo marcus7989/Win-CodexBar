@@ -190,6 +190,78 @@ fn base(grants: serde_json::Value, usage: f64, purchased: f64) -> serde_json::Va
 }
 
 #[test]
+fn spent_personal_credits_keep_the_organization_pool_separate() {
+    let mut payload = base(
+        json!([{"type":"recurring","amount_cents":500}]),
+        3500.0,
+        0.0,
+    );
+    payload["balance_cents"] = json!(1000);
+    payload["org_pool_draws_cents"] = json!(3000);
+    payload["org_user_cap_cents"] = json!(10000);
+    let snap = snapshot(payload);
+    assert!((snap.primary.used_percent - 100.0).abs() < 1e-9);
+    assert_eq!(snap.extra_rate_windows.len(), 1);
+    let org = &snap.extra_rate_windows[0];
+    assert_eq!(org.id, "org-credits");
+    assert_eq!(org.title, "Organization");
+    assert!((org.window.used_percent - 75.0).abs() < 1e-9);
+    assert_eq!(description(&org.window), "3000/4000 credits");
+    assert!(org.window.description_is_detail);
+    assert!(!org.window.is_informational);
+}
+
+#[test]
+fn organization_balance_excludes_all_unspent_personal_pools() {
+    let mut payload = base(
+        json!([
+            {"type":"recurring","amount_cents":500},
+            {"type":"promotional","amount_cents":200}
+        ]),
+        100.0,
+        300.0,
+    );
+    payload["balance_cents"] = json!(1900);
+    payload["orgUserCapCents"] = json!(10000);
+    let snap = snapshot(payload);
+    assert_eq!(
+        description(&snap.extra_rate_windows[0].window),
+        "0/1000 credits"
+    );
+}
+
+#[test]
+fn depleted_organization_ignores_a_positive_balance() {
+    let mut payload = base(json!([]), 3000.0, 0.0);
+    payload["balance_cents"] = json!(1000);
+    payload["orgPoolDrawsCents"] = json!(3000);
+    payload["isOrgPoolDepleted"] = json!(true);
+    let snap = snapshot(payload);
+    let org = &snap.extra_rate_windows[0].window;
+    assert!((org.used_percent - 100.0).abs() < 1e-9);
+    assert_eq!(description(org), "3000/3000 credits");
+}
+
+#[test]
+fn organization_requires_draws_or_cap_and_valid_types() {
+    let mut payload = base(json!([]), 0.0, 0.0);
+    assert!(snapshot(payload.clone()).extra_rate_windows.is_empty());
+    payload["org_pool_draws_cents"] = json!(null);
+    payload["org_user_cap_cents"] = json!(null);
+    payload["is_org_pool_depleted"] = json!(false);
+    assert!(snapshot(payload.clone()).extra_rate_windows.is_empty());
+    for (field, value) in [
+        ("org_pool_draws_cents", json!("3000")),
+        ("org_user_cap_cents", json!(true)),
+        ("is_org_pool_depleted", json!("false")),
+    ] {
+        let mut bad = payload.clone();
+        bad[field] = value;
+        assert!(serde_json::from_value::<CreditsResponse>(bad).is_err());
+    }
+}
+
+#[test]
 fn recurring_credits_fill_the_primary_lane_first() {
     let snap = snapshot(base(
         json!([
