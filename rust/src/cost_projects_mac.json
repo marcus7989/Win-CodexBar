@@ -1,0 +1,15 @@
+{
+  "independent": [
+    {"name": "Atlas", "totalTokens": 1500, "daily": [{"date": "2026-12-19", "totalTokens": 1000}, {"date": "2026-12-20", "totalTokens": 500}]},
+    {"name": "Orbit", "totalTokens": 1000, "daily": [{"date": "2026-12-20", "totalTokens": 1000}]}
+  ],
+  "relative": [
+    {"name": "Atlas", "totalTokens": 2500, "daily": [{"date": "2026-12-19", "totalTokens": 1000}, {"date": "2026-12-20", "totalTokens": 1500}]}
+  ],
+  "Desktop": [
+    {"name": "Atlas", "totalTokens": 1000, "daily": [{"date": "2026-12-19", "totalTokens": 1000}]},
+    {"name": "Orbit", "totalTokens": 600, "daily": [{"date": "2026-12-20", "totalTokens": 600}]},
+    {"name": "lib", "totalTokens": 500, "daily": [{"date": "2026-12-20", "totalTokens": 500}]},
+    {"name": "src", "totalTokens": 400, "daily": [{"date": "2026-12-20", "totalTokens": 400}]}
+  ]
+}
