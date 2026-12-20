@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::pin::Pin;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -18,7 +19,7 @@ use tokio::time::Instant;
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::core::{
     CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, TokenAccount,
-    TokenAccountSupport, apply_cookie_off, build_fetch_context, instantiate_provider,
+    TokenAccountSupport, build_fetch_context, instantiate_provider,
     token_account_session_is_passive,
 };
 use crate::cost_scanner::{self, CostScanner};
@@ -56,13 +57,21 @@ fn default_provider_context(
     provider_id: ProviderId,
     settings: &Settings,
     api_keys: &ApiKeys,
+    cookies: &LazyLock<ManualCookies>,
 ) -> FetchContext {
     let mut ctx = FetchContext {
         api_key: api_keys.get(provider_id.cli_name()).map(str::to_owned),
         ..FetchContext::default()
     };
     populate_api_region_from_settings(provider_id, settings, &mut ctx);
-    apply_cookie_off(provider_id, settings, &mut ctx);
+    // Account errors leave both credential sources disabled.
+    let _selected = crate::cli::usage::apply_credential_source(
+        provider_id,
+        None,
+        settings,
+        &mut ctx,
+        Some(cookies),
+    );
     ctx
 }
 
@@ -124,8 +133,15 @@ impl SnapshotProducer {
         let deadline = self.fetch_timeout.map(BuildDeadline::starting_now);
 
         let api_keys = ApiKeys::load();
+        let cookies: LazyLock<ManualCookies> = LazyLock::new(ManualCookies::load);
         let mut account_plans = if self.all_accounts {
-            plan_token_accounts(&provider_ids, &settings)
+            plan_token_accounts(
+                &provider_ids,
+                &settings,
+                &api_keys,
+                &cookies,
+                &crate::core::TokenAccountStore::new(),
+            )
         } else {
             HashMap::new()
         };
@@ -171,7 +187,7 @@ impl SnapshotProducer {
                     };
                     let fetch_timeout = self.fetch_timeout;
                     let ctx = settings_ctx.unwrap_or_else(|| {
-                        default_provider_context(provider_id, &settings, &api_keys)
+                        default_provider_context(provider_id, &settings, &api_keys, &cookies)
                     });
                     set.spawn(async move {
                         (
@@ -564,23 +580,20 @@ fn token_account_providers(provider_ids: &[ProviderId]) -> Vec<ProviderId> {
 fn plan_token_accounts(
     provider_ids: &[ProviderId],
     settings: &Settings,
+    api_keys: &ApiKeys,
+    cookies: &LazyLock<ManualCookies>,
+    store: &crate::core::TokenAccountStore,
 ) -> HashMap<ProviderId, Result<AccountPlan, String>> {
     let providers = token_account_providers(provider_ids);
     if providers.is_empty() {
         return HashMap::new();
     }
-    let store = crate::core::TokenAccountStore::new();
-    let cookies = ManualCookies::load();
-    let api_keys = ApiKeys::load();
     let mut plans = HashMap::new();
     for provider_id in providers {
         let data = match store.load_provider(provider_id) {
             Ok(data) => data,
-            Err(error) => {
-                plans.insert(
-                    provider_id,
-                    Err(format!("token accounts unavailable: {error}")),
-                );
+            Err(_) => {
+                plans.insert(provider_id, Err("token accounts unavailable".into()));
                 continue;
             }
         };
@@ -597,7 +610,7 @@ fn plan_token_accounts(
                 let ctx = if passive {
                     FetchContext::default()
                 } else {
-                    account_fetch_context(provider_id, settings, &cookies, &api_keys, account)
+                    account_fetch_context(provider_id, settings, cookies, api_keys, account)
                 };
                 (account.clone(), ctx)
             })
@@ -611,8 +624,11 @@ fn plan_token_accounts(
                 minimum_delay: TokenAccountSupport::for_provider(provider_id)
                     .and_then(|support| support.minimum_delay_between_account_refreshes),
                 passive,
-                provider_ctx: passive
-                    .then(|| build_fetch_context(provider_id, settings, &cookies, &api_keys, None)),
+                // Only providers owning their entire lane need the desktop context.
+                // Saved-key routing uses the ordinary dashboard context, even with accounts.
+                provider_ctx: (passive
+                    && instantiate_provider(provider_id).owns_credential_lane_routing())
+                .then(|| build_fetch_context(provider_id, settings, cookies, api_keys, None)),
             }),
         );
     }
@@ -785,14 +801,189 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mistral_key_routes_auto_without_relabeling_saved_sessions() {
+        use crate::core::SourceMode;
+        let id = ProviderId::Mistral;
+        let mut settings = Settings::default();
+        let mut keys = ApiKeys::default();
+        keys.set("mistral", "fixture", None);
+        settings.set_cookie_source(id, "auto");
+        let ctx = default_provider_context(
+            id,
+            &settings,
+            &keys,
+            &LazyLock::new(|| panic!("unexpected manual store read")),
+        );
+        assert!(ctx.api_key.is_some());
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+
+        settings.set_cookie_source(id, "manual");
+        let cookies = ManualCookies::default();
+        for token in ["session=a", "session=b"] {
+            let ctx = account_fetch_context(
+                id,
+                &settings,
+                &cookies,
+                &keys,
+                &TokenAccount::new("Test", token),
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Web);
+            assert!(ctx.token_account_isolated && ctx.api_key.is_none());
+            assert!(ctx.manual_cookie_header.as_deref() == Some(token));
+        }
+        settings.set_usage_source(id, "web");
+        let ctx = account_fetch_context(
+            id,
+            &settings,
+            &cookies,
+            &keys,
+            &TokenAccount::new("Web", "session=c"),
+        );
+        assert!(ctx.api_key.is_none() && ctx.manual_cookie_header.as_deref() == Some("session=c"));
+        settings.set_usage_source(id, "auto");
+        settings.set_cookie_source(id, "auto");
+        assert!(token_account_session_is_passive(id, &settings));
+        let ctx = build_fetch_context(id, &settings, &cookies, &keys, None);
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        assert!(ctx.api_key.is_some() && ctx.manual_cookie_header.is_none());
+
+        settings.set_cookie_source(id, "off");
+        let ctx = build_fetch_context(id, &settings, &cookies, &keys, None);
+        assert!(ctx.manual_cookie_missing && ctx.api_key.is_some());
+        let ordinary = default_provider_context(
+            id,
+            &settings,
+            &keys,
+            &LazyLock::new(|| panic!("unexpected manual store read")),
+        );
+        assert!(ordinary.manual_cookie_missing && ordinary.api_key.is_some());
+        assert_eq!(ctx.source_mode, SourceMode::Auto);
+        settings.set_cookie_source(id, "manual");
+        settings.set_usage_source(id, "oauth");
+        assert!(token_account_session_is_passive(id, &settings));
+        settings.set_usage_source(id, "web");
+        settings.set_cookie_source(id, "auto");
+        let ctx = default_provider_context(
+            id,
+            &settings,
+            &keys,
+            &LazyLock::new(|| panic!("unexpected manual store read")),
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Web);
+        assert!(ctx.api_key.is_none());
+    }
+
+    #[test]
+    fn passive_mistral_sessions_use_the_ordinary_provider_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::core::TokenAccountStore::with_path(dir.path().join("accounts.json"));
+        let id = ProviderId::Mistral;
+        let mut data = crate::core::ProviderAccountData::new();
+        data.add_account(TokenAccount::new("A", "fake=a"));
+        data.add_account(TokenAccount::new("B", "fake=b"));
+        data.set_active(1);
+        store.save_provider(id, &data).unwrap();
+        let mut keys = ApiKeys::default();
+        keys.set("mistral", "invalid key", None);
+        let mut settings = Settings::default();
+        let cookies: LazyLock<ManualCookies> = LazyLock::new(|| {
+            let mut cookies = ManualCookies::default();
+            cookies.set("mistral", "fake=stale");
+            cookies
+        });
+        for (source, cookie, has_key) in [
+            ("web", "auto", true),
+            ("oauth", "manual", true),
+            ("web", "auto", false),
+            ("auto", "auto", false),
+        ] {
+            if !has_key {
+                keys.remove("mistral");
+            }
+            settings.set_usage_source(id, source);
+            settings.set_cookie_source(id, cookie);
+            let plan = plan_token_accounts(&[id], &settings, &keys, &cookies, &store)
+                .remove(&id)
+                .unwrap()
+                .unwrap();
+            assert!(plan.passive);
+            assert!(
+                passive_account_rows(&plan)
+                    .iter()
+                    .all(|row| row.fetch.is_err())
+            );
+            let ctx = plan
+                .provider_ctx
+                .unwrap_or_else(|| default_provider_context(id, &settings, &keys, &cookies));
+            assert!(ctx.manual_cookie_header.is_none());
+            assert_eq!(ctx.api_key.is_some(), source == "oauth");
+        }
+    }
+
+    #[test]
     fn default_context_carries_the_stored_api_key() {
         let mut keys = ApiKeys::default();
         keys.set("openaiapi", "stored-key", None);
         let settings = Settings::default();
-        let ctx = default_provider_context(ProviderId::OpenAIApi, &settings, &keys);
+        let ctx = default_provider_context(
+            ProviderId::OpenAIApi,
+            &settings,
+            &keys,
+            &LazyLock::new(|| panic!("unexpected manual store read")),
+        );
         assert_eq!(ctx.api_key.as_deref(), Some("stored-key"));
-        let ctx = default_provider_context(ProviderId::OpenAIApi, &settings, &ApiKeys::default());
+        let ctx = default_provider_context(
+            ProviderId::OpenAIApi,
+            &settings,
+            &ApiKeys::default(),
+            &LazyLock::new(|| panic!("unexpected manual store read")),
+        );
         assert_eq!(ctx.api_key, None);
+    }
+
+    #[test]
+    fn manual_source_dashboard_row() {
+        let mut settings = Settings::default();
+        let cookies: LazyLock<ManualCookies> = LazyLock::new(|| {
+            let mut store = ManualCookies::default();
+            for id in [ProviderId::Mistral, ProviderId::Cursor, ProviderId::Raycast] {
+                store.set(id.cli_name(), id.cli_name());
+            }
+            store
+        });
+        let unused: LazyLock<ManualCookies> =
+            LazyLock::new(|| panic!("unexpected manual store read"));
+        let mut keys = ApiKeys::default();
+        for id in [ProviderId::Mistral, ProviderId::Cursor, ProviderId::Raycast] {
+            settings.set_cookie_source(id, "manual");
+            let ctx = default_provider_context(id, &settings, &keys, &cookies);
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                (id == ProviderId::Mistral).then_some(id.cli_name())
+            );
+            settings.set_cookie_source(id, "auto");
+            assert!(
+                default_provider_context(id, &settings, &keys, &unused)
+                    .manual_cookie_header
+                    .is_none()
+            );
+        }
+        keys.set("openaiapi", "fixture", None);
+        let ctx = default_provider_context(ProviderId::OpenAIApi, &settings, &keys, &unused);
+        assert!(ctx.api_key.is_some() && ctx.manual_cookie_header.is_none());
+        let id = ProviderId::Mistral;
+        settings.set_cookie_source(id, "manual");
+        let ctx = account_fetch_context(
+            id,
+            &settings,
+            &cookies,
+            &keys,
+            &TokenAccount::new("Test", "selected=value"),
+        );
+        assert!(
+            ctx.token_account_isolated
+                && ctx.manual_cookie_header.as_deref() == Some("selected=value")
+        );
     }
 
     #[test]

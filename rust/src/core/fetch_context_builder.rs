@@ -38,6 +38,9 @@ pub fn build_fetch_context(
     let token_account_kind = token_override.as_ref().map(|account| account.kind);
     // Selected token-account key overrides a stored provider apiKey (upstream #2271 / #1183).
     let api_key = active_token_api_key.clone().or(stored_api_key);
+    let owns_routing = provider.owns_credential_lane_routing()
+        || ((api_key.is_some() || usage_source == SourceMode::OAuth)
+            && provider.routes_saved_api_key());
     let has_kimi_code_api_key =
         id == ProviderId::Kimi && api_key.as_deref().is_some_and(|key| !key.trim().is_empty());
     let has_opencodego_api_key = id == ProviderId::OpenCodeGo
@@ -102,9 +105,7 @@ pub fn build_fetch_context(
             // A saved session is active only under `manual` (upstream #4774):
             // in Auto it routes to Web ahead of a configured key, while the
             // API source keeps it passive.
-            _ if provider.owns_credential_lane_routing()
-                && matches!(usage_source, SourceMode::Auto | SourceMode::OAuth) =>
-            {
+            _ if owns_routing && matches!(usage_source, SourceMode::Auto | SourceMode::OAuth) => {
                 let cookie_off = cookie_source == "off";
                 let saved_session = (cookie_source == "manual")
                     .then(|| active_token_cookie.clone())
@@ -216,9 +217,7 @@ pub fn build_fetch_context(
                 // the provider; other providers retain the shell fallback.
                 // A credential-lane provider's saved session is active only
                 // under `manual`, so Web must not pick it up here either.
-                let saved_session = active_token_cookie
-                    .clone()
-                    .filter(|_| !provider.owns_credential_lane_routing());
+                let saved_session = active_token_cookie.clone().filter(|_| !owns_routing);
                 let cookie_header = saved_session.or(stored_cookie).or_else(|| {
                     (!defer_provider_browser_cookie_lookup)
                         .then(|| browser_cookie_header(id, settings))
@@ -301,6 +300,9 @@ pub fn build_fetch_context(
         }
         _ => (cookie_header, api_key),
     };
+    // Do not carry a provider key in a selected web account's context.
+    let api_key =
+        api_key.filter(|_| !(source_mode == SourceMode::Web && provider.routes_saved_api_key()));
     let source_mode = token_override
         .as_ref()
         .and_then(|account| account.effective_source_mode(usage_source))
@@ -363,11 +365,13 @@ pub fn apply_cookie_off(id: ProviderId, settings: &Settings, ctx: &mut FetchCont
 /// non-API usage source. Elsewhere every account resolves to the same ambient
 /// credential, so per-account listings must not fetch those rows.
 pub fn token_account_session_is_passive(id: ProviderId, settings: &Settings) -> bool {
-    if !instantiate_provider(id).owns_credential_lane_routing() {
+    let provider = instantiate_provider(id);
+    if !provider.owns_credential_lane_routing() && !provider.routes_saved_api_key() {
         return false;
     }
+    // Clearing a key does not turn automatic cookies into a named session.
     let usage_source = SourceMode::parse(settings.usage_source(id)).unwrap_or_default();
-    !(settings.cookie_source(id) == "manual" && usage_source != SourceMode::OAuth)
+    settings.cookie_source(id) != "manual" || usage_source == SourceMode::OAuth
 }
 
 /// Unscoped first-browser cookie read shared by both call sites above.

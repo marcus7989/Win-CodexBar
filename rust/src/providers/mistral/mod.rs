@@ -1,7 +1,7 @@
 //! Mistral provider implementation
 //!
 //! Fetches monthly spend from the Mistral admin billing API using browser
-//! cookies or a manual Cookie header.
+//! cookies or a manual Cookie header, or monthly budgets with a saved API key.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
@@ -9,6 +9,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashMap;
 
+mod budget;
 mod pricing;
 mod subscription;
 mod token_math;
@@ -429,9 +430,9 @@ impl MistralProvider {
             "No usage this month".to_string()
         };
 
-        // The description carries spend amounts, not reset wording.
-        let primary = RateWindow::with_details(0.0, None, reset_date, Some(cost_description))
-            .with_description_as_detail();
+        // Spend alone is not a measured quota, even when Vibe is available.
+        let mut primary = RateWindow::informational(cost_description).with_description_as_detail();
+        primary.resets_at = reset_date;
         let mut usage = UsageSnapshot::new(primary);
         if summary.model_count > 0 {
             usage = usage.with_login_method(format!("{} model(s)", summary.model_count));
@@ -454,20 +455,24 @@ impl MistralProvider {
         ));
 
         if let Some(budgets) = budgets {
-            if let Some(api) = budgets.api {
-                usage.primary = Self::budget_window(&api);
-                usage.primary_label = Some(INCLUDED_API_LABEL.to_string());
-            }
-            if let Some(vibe) = budgets.vibe {
-                usage.extra_rate_windows.push(NamedRateWindow::new(
-                    MONTHLY_PLAN_WINDOW_ID,
-                    "Monthly Plan",
-                    Self::budget_window(&vibe),
-                ));
-            }
+            Self::attach_budgets(&mut usage, budgets);
         }
 
         ProviderFetchResult::new(usage, "web").with_cost(cost)
+    }
+
+    fn attach_budgets(usage: &mut UsageSnapshot, budgets: SubscriptionBudgets) {
+        if let Some(api) = budgets.api {
+            usage.primary = Self::budget_window(&api);
+            usage.primary_label = Some(INCLUDED_API_LABEL.to_string());
+        }
+        if let Some(vibe) = budgets.vibe {
+            usage.extra_rate_windows.push(NamedRateWindow::new(
+                MONTHLY_PLAN_WINDOW_ID,
+                "Monthly Plan",
+                Self::budget_window(&vibe),
+            ));
+        }
     }
 
     fn budget_window(budget: &SubscriptionBudget) -> RateWindow {
@@ -563,8 +568,14 @@ impl Provider for MistralProvider {
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+        if budget::use_api(ctx) {
+            return budget::fetch(ctx).await;
+        }
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::Web => {
+                if ctx.manual_cookie_missing {
+                    return Err(ProviderError::NoCookies);
+                }
                 if let Some(ref cookie_header) = ctx.manual_cookie_header {
                     return self.fetch_with_cookies(cookie_header).await;
                 }
@@ -587,7 +598,11 @@ impl Provider for MistralProvider {
     }
 
     fn available_sources(&self) -> Vec<SourceMode> {
-        vec![SourceMode::Auto, SourceMode::Web]
+        vec![SourceMode::Auto, SourceMode::OAuth, SourceMode::Web]
+    }
+
+    fn routes_saved_api_key(&self) -> bool {
+        true
     }
 
     fn monthly_plan_window_id(&self) -> Option<&'static str> {
@@ -633,6 +648,8 @@ mod tests {
         assert_eq!(summary.model_count, 1);
 
         let result = MistralProvider::build_result(summary, None);
+        assert!(result.usage.primary.is_informational);
+        assert!(!result.usage.primary.usage_known());
         assert_eq!(
             result.cost.as_ref().map(|c| c.currency_code.as_str()),
             Some("EUR")
@@ -657,6 +674,32 @@ mod tests {
             Some("mistral-monthly-plan")
         );
         assert_eq!(provider.menu_bar_primary_label(), Some("Included API"));
+    }
+
+    #[test]
+    fn web_cost_with_only_vibe_is_not_an_api_quota() {
+        let billing = fixture_billing(
+            "completion",
+            serde_json::json!({"input":[fixture_entry(Some(10), Some(1))]}),
+        );
+        let summary = MistralProvider::summarize_billing(billing).unwrap();
+        let result = MistralProvider::build_result(
+            summary,
+            Some(SubscriptionBudgets {
+                api: None,
+                vibe: Some(SubscriptionBudget {
+                    used_percent: 0.0,
+                    limit: 12.0,
+                    currency: "EUR".into(),
+                    resets_at: None,
+                }),
+            }),
+        );
+        assert!(result.cost.is_some());
+        assert!(result.usage.primary.is_informational && !result.usage.primary.usage_known());
+        let vibe = &result.usage.extra_rate_windows[0].window;
+        assert!(vibe.usage_known() && !vibe.is_informational);
+        assert_eq!(vibe.used_percent, 0.0);
     }
 
     #[test]

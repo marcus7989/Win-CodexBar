@@ -318,6 +318,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://console.aws.amazon.com/bedrock"),
         },
         ProviderConfigInfo {
+            id: ProviderId::Mistral,
+            name: "Mistral",
+            api_key_env_var: None,
+            api_key_help: Some(
+                "Use a saved API key for monthly API and Vibe budgets. Web sessions also report spend and tokens.",
+            ),
+            dashboard_url: None,
+        },
+        ProviderConfigInfo {
             id: ProviderId::CommandCode,
             name: "Command Code",
             api_key_env_var: Some("COMMAND_CODE_API_KEY"),

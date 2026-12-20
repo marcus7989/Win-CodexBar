@@ -1,6 +1,7 @@
 //! Fetch plumbing shared by the text, JSON, and toon output paths.
 
 use std::future::Future;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -12,8 +13,9 @@ use super::render::{
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::cli_usage_cache;
 use crate::core::{
-    ProviderError, ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride,
-    TokenAccountStore, TokenAccountSupport, apply_cookie_off, instantiate_provider,
+    FetchContext, ProviderError, ProviderFetchResult, ProviderId, SourceMode, TokenAccountKind,
+    TokenAccountOverride, TokenAccountStore, TokenAccountSupport, apply_cookie_off,
+    instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
@@ -185,10 +187,19 @@ pub async fn fetch_provider_result(
         .then(|| fetch_provider_status(provider_id));
     let mut ctx = command.ctx.clone();
     let settings = Settings::load();
-    let account_projected =
-        apply_stored_credentials(provider_id, command.account.as_deref(), &settings, &mut ctx)?;
-    if !account_projected && command.account.is_none() && !command.all_accounts {
-        populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
+    let account_projected = apply_stored_credentials(
+        provider_id,
+        command.account.as_deref(),
+        &settings,
+        &mut ctx,
+        None,
+    )?;
+    if !account_projected
+        && command.account.is_none()
+        && (!command.all_accounts || manual_cookie_pinned(provider_id, &settings))
+    {
+        let cookies = std::cell::LazyCell::new(ManualCookies::load);
+        populate_saved_cookie(provider_id, &settings, || &cookies, &mut ctx);
     }
     let mut result = within_deadline(command.deadline, provider.fetch_usage(&ctx)).await?;
     result.source_label.push_str(source_label_suffix);
@@ -208,24 +219,79 @@ pub(crate) fn apply_stored_credentials(
     provider_id: ProviderId,
     account_ref: Option<&str>,
     settings: &Settings,
-    ctx: &mut crate::core::FetchContext,
+    ctx: &mut FetchContext,
+    service_cookies: Option<&LazyLock<ManualCookies>>,
 ) -> anyhow::Result<bool> {
-    let account_projected = project_cli_account(provider_id, account_ref, ctx)?;
+    let account_projected = matches!(
+        provider_id,
+        ProviderId::Kimi | ProviderId::Doubao | ProviderId::OpenCodeGo
+    ) && project_cli_account(provider_id, account_ref, ctx)?;
     populate_api_region_from_settings(provider_id, settings, ctx);
     if !account_projected && ctx.api_key.is_none() {
         ctx.api_key = resolve_cli_api_key(provider_id, account_ref)?;
     }
-    apply_cookie_off(provider_id, settings, ctx);
-    Ok(account_projected)
+    let selected =
+        apply_credential_source(provider_id, account_ref, settings, ctx, service_cookies)?;
+    Ok(account_projected || selected)
 }
 
-pub(super) fn populate_saved_cookie(
+/// Single-provider checks, serve /usage and ordinary dashboard rows must agree
+/// with the all-accounts plan. Never use a provider key for a labeled session.
+pub(crate) fn apply_credential_source(
+    id: ProviderId,
+    account_ref: Option<&str>,
+    settings: &Settings,
+    ctx: &mut FetchContext,
+    service_cookies: Option<&LazyLock<ManualCookies>>,
+) -> anyhow::Result<bool> {
+    // A named session must still resolve to that account after the key is cleared.
+    if !instantiate_provider(id).routes_saved_api_key() {
+        apply_cookie_off(id, settings, ctx);
+        return Ok(false);
+    }
+    // Unreadable settings carry first-run defaults, not a choice of account.
+    if settings.load_state.is_unreadable_file() {
+        ctx.api_key = None;
+        ctx.manual_cookie_missing = true;
+        anyhow::bail!("settings unavailable");
+    }
+    if ctx.source_mode == SourceMode::Auto {
+        ctx.source_mode = if account_ref.is_some() {
+            SourceMode::Web
+        } else {
+            SourceMode::parse(settings.usage_source(id)).unwrap_or_default()
+        };
+    }
+    ctx.manual_cookie_missing |= settings.cookie_source(id) == "off";
+    if (account_ref.is_some()
+        || (settings.cookie_source(id) == "manual" && ctx.source_mode != SourceMode::OAuth))
+        && project_cli_account(id, account_ref, ctx).inspect_err(|_| {
+            // Serve continues with this context after an account error.
+            ctx.api_key = None;
+            ctx.manual_cookie_missing = true;
+        })?
+    {
+        return Ok(true);
+    }
+    if ctx.source_mode == SourceMode::Web {
+        ctx.api_key = None;
+    }
+    if ctx.api_key.is_none()
+        && let Some(cookies) = service_cookies
+    {
+        populate_saved_cookie(id, settings, || cookies, ctx);
+    }
+    Ok(false)
+}
+
+pub(super) fn populate_saved_cookie<'a>(
     provider: ProviderId,
     settings: &Settings,
-    load_cookies: impl FnOnce() -> ManualCookies,
+    load_cookies: impl FnOnce() -> &'a ManualCookies,
     ctx: &mut crate::core::FetchContext,
 ) {
     if settings.cookie_source(provider) != "manual"
+        || (ctx.api_key.is_some() && instantiate_provider(provider).routes_saved_api_key())
         || !matches!(
             ctx.source_mode,
             crate::core::SourceMode::Auto | crate::core::SourceMode::Web
@@ -240,6 +306,18 @@ pub(super) fn populate_saved_cookie(
         .get(provider.cli_name())
         .filter(|cookie| !cookie.trim().is_empty())
         .map(str::to_owned);
+    // The legacy default also reports "manual". Only an explicit selection
+    // forbids discovering a different browser session when the store is empty.
+    ctx.manual_cookie_missing =
+        ctx.manual_cookie_header.is_none() && manual_cookie_pinned(provider, settings);
+}
+
+fn manual_cookie_pinned(provider: ProviderId, settings: &Settings) -> bool {
+    settings
+        .provider_config(provider)
+        .and_then(|c| c.cookie_source.as_deref())
+        == Some("manual")
+        && instantiate_provider(provider).routes_saved_api_key()
 }
 
 /// Apply the selected labeled account to the same route used by the desktop
@@ -250,17 +328,15 @@ fn project_cli_account(
     account_ref: Option<&str>,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<bool> {
-    if !matches!(
-        provider,
-        ProviderId::Kimi | ProviderId::Doubao | ProviderId::OpenCodeGo
-    ) {
-        return Ok(false);
-    }
     let store = TokenAccountStore::new();
     let data = match store.load_provider(provider) {
         Ok(data) => data,
-        Err(error) if account_ref.is_some() => {
-            return Err(error.into());
+        Err(_)
+            if account_ref.is_some()
+                || ctx.api_key.is_some()
+                || instantiate_provider(provider).routes_saved_api_key() =>
+        {
+            anyhow::bail!("token accounts unavailable");
         }
         Err(_) => return Ok(false),
     };

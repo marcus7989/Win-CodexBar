@@ -207,6 +207,12 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Activating a stored key selects API usage. Named sessions remain
+    /// independent and are used only with manual cookies on a non-API source.
+    fn routes_saved_api_key(&self) -> bool {
+        false
+    }
+
     /// Whether the web lane is used only when the usage source is explicitly
     /// `web`. A cookie domain otherwise lets the shell turn Auto into Web
     /// (manual cookie present or browser import), which would replace a

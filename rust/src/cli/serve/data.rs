@@ -17,6 +17,7 @@
 //! sign-in), like `usage --json`; see [`crate::cli::error_kind`]. `/cost`
 //! timeout and failure rows carry `errorKind` too.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use futures::future::join_all;
@@ -27,14 +28,13 @@ use crate::cli::cost_period::{cost_totals_json, rolling_window_days, stamp_perio
 use crate::cli::error_kind::{
     ERROR_KIND_TIMEOUT, ERROR_KIND_UNKNOWN, error_row, provider_error_row,
 };
-use crate::cli::usage::apply_stored_credentials;
-use crate::cli::usage::{ProviderSelection, usage_pace_json};
+use crate::cli::usage::{ProviderSelection, apply_stored_credentials, usage_pace_json};
 use crate::core::{
     CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, instantiate_provider,
 };
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
-use crate::settings::Settings;
+use crate::settings::{ManualCookies, Settings};
 
 use super::json_response;
 use super::operations::{OperationMiss, ServeOperations};
@@ -137,17 +137,13 @@ pub(super) async fn usage_response(
         ..FetchContext::default()
     };
 
+    let cookies: LazyLock<ManualCookies> = LazyLock::new(ManualCookies::load);
     let rows = collect_usage_rows(
         selection.as_list(),
         budget.usage_provider_deadline(),
         &operations.usage,
         |provider_id| {
-            let mut provider_ctx = ctx.clone();
-            if let Err(error) =
-                apply_stored_credentials(provider_id, None, &settings, &mut provider_ctx)
-            {
-                tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
-            }
+            let provider_ctx = usage_row_context(provider_id, &settings, &cookies, ctx.clone());
             fetch_usage_row(
                 provider_id,
                 provider_ctx,
@@ -159,12 +155,30 @@ pub(super) async fn usage_response(
     json_response(200, Value::Array(rows))
 }
 
+fn usage_row_context(
+    id: ProviderId,
+    settings: &Settings,
+    cookies: &LazyLock<ManualCookies>,
+    mut ctx: FetchContext,
+) -> anyhow::Result<FetchContext> {
+    apply_stored_credentials(id, None, settings, &mut ctx, Some(cookies))?;
+    Ok(ctx)
+}
+
 /// One provider's `/usage` row.
 async fn fetch_usage_row(
     provider_id: ProviderId,
-    ctx: FetchContext,
+    ctx: anyhow::Result<FetchContext>,
     pace_work_days: Option<u8>,
 ) -> Value {
+    let Ok(ctx) = ctx else {
+        return error_row(
+            provider_id,
+            "stored credentials unavailable",
+            ERROR_KIND_UNKNOWN,
+            None,
+        );
+    };
     let provider = instantiate_provider(provider_id);
     match provider.fetch_usage(&ctx).await {
         Ok(result) => usage_row(provider_id, result, pace_work_days),
@@ -416,6 +430,52 @@ fn daily_json_with_incomplete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_source_usage_row() {
+        let mut settings = Settings::default();
+        let cookies: LazyLock<ManualCookies> = LazyLock::new(|| {
+            let mut store = ManualCookies::default();
+            for id in [ProviderId::Mistral, ProviderId::Cursor, ProviderId::Raycast] {
+                store.set(id.cli_name(), id.cli_name());
+            }
+            store
+        });
+        let unused: LazyLock<ManualCookies> =
+            LazyLock::new(|| panic!("unexpected manual store read"));
+        for id in [ProviderId::Mistral, ProviderId::Cursor, ProviderId::Raycast] {
+            settings.set_cookie_source(id, "manual");
+            let ctx = usage_row_context(id, &settings, &cookies, FetchContext::default()).unwrap();
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                (id == ProviderId::Mistral).then_some(id.cli_name())
+            );
+            for source in ["auto", "off"] {
+                settings.set_cookie_source(id, source);
+                let ctx =
+                    usage_row_context(id, &settings, &unused, FetchContext::default()).unwrap();
+                assert!(ctx.manual_cookie_header.is_none());
+            }
+        }
+        let key_only = usage_row_context(
+            ProviderId::OpenAIApi,
+            &settings,
+            &unused,
+            FetchContext::default(),
+        )
+        .unwrap();
+        assert!(key_only.manual_cookie_header.is_none());
+        let id = ProviderId::Mistral;
+        settings.set_cookie_source(id, "manual");
+        let isolated = FetchContext {
+            token_account_isolated: true,
+            ..FetchContext::default()
+        };
+        let selected = usage_row_context(id, &settings, &unused, isolated).unwrap();
+        assert!(selected.manual_cookie_header.is_none());
+        settings.load_state = crate::settings::SettingsLoadState::UNREADABLE_FILE;
+        assert!(usage_row_context(id, &settings, &unused, FetchContext::default()).is_err());
+    }
 
     fn budget(timeout: Option<Duration>) -> RequestBudget {
         RequestBudget::start(timeout)

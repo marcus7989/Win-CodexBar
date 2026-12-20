@@ -136,6 +136,8 @@ fn provider_status_reports_whether_set_api_key_accepts_the_provider() {
             .supports_config_api_key
     };
     assert!(flag("openrouter"));
+    assert!(flag("mistral"));
+    super::ensure_provider_accepts_api_key(ProviderId::Mistral).unwrap();
     assert!(!flag("codex"));
     let openrouter = statuses
         .iter()

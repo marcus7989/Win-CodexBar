@@ -373,6 +373,51 @@ fn usage_output_format_accepts_toon() {
 }
 
 #[test]
+fn mistral_unreadable_settings_do_not_select_a_credential() {
+    let mut settings = Settings::default();
+    let mut ctx = FetchContext {
+        source_mode: SourceMode::OAuth,
+        api_key: Some("fixture".into()),
+        ..FetchContext::default()
+    };
+    let id = ProviderId::Mistral;
+    assert!(!apply_credential_source(id, None, &settings, &mut ctx, None).unwrap());
+    assert!(ctx.api_key.is_some());
+
+    settings.load_state = crate::settings::SettingsLoadState::UNREADABLE_FILE;
+    assert!(apply_credential_source(id, None, &settings, &mut ctx, None).is_err());
+    assert!(ctx.api_key.is_none() && ctx.manual_cookie_missing);
+}
+
+#[test]
+fn mistral_requires_a_cookie_only_for_an_explicit_manual_session() {
+    use crate::settings::ManualCookies;
+
+    let mut settings = Settings::default();
+    let mut cookies = ManualCookies::default();
+    let id = ProviderId::Mistral;
+    let context = |provider, settings: &Settings, cookies: &ManualCookies| {
+        let mut ctx = FetchContext::default();
+        super::fetch_helpers::populate_saved_cookie(provider, settings, || cookies, &mut ctx);
+        ctx
+    };
+
+    // The legacy default also reports "manual" but permits browser discovery.
+    assert!(!context(id, &settings, &cookies).manual_cookie_missing);
+    settings.set_cookie_source(id, "manual");
+    assert!(context(id, &settings, &cookies).manual_cookie_missing);
+    cookies.set("mistral", "  ");
+    assert!(context(id, &settings, &cookies).manual_cookie_missing);
+    cookies.set("mistral", "session=fixture");
+    let ctx = context(id, &settings, &cookies);
+    assert!(!ctx.manual_cookie_missing);
+    assert_eq!(ctx.manual_cookie_header.as_deref(), Some("session=fixture"));
+
+    settings.set_cookie_source(ProviderId::Cursor, "manual");
+    assert!(!context(ProviderId::Cursor, &settings, &cookies).manual_cookie_missing);
+}
+
+#[test]
 fn usage_projects_only_the_configured_provider_cookie() {
     let mut settings = Settings::default();
     settings.set_cookie_source(ProviderId::Cursor, "manual");
@@ -383,7 +428,7 @@ fn usage_projects_only_the_configured_provider_cookie() {
     super::fetch_helpers::populate_saved_cookie(
         ProviderId::Cursor,
         &settings,
-        || cookies.clone(),
+        || &cookies,
         &mut ctx,
     );
     assert_eq!(

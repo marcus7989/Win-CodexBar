@@ -812,13 +812,19 @@ async fn set_api_key(
     ensure_provider_accepts_api_key(id)?;
     let api_key = resolve_api_key_input(api_key, read_from_stdin)?;
 
-    let mut keys = ApiKeys::load();
+    let mut keys: ApiKeys = load_credential_store(ApiKeys::keys_path(), "api_keys.json")?;
+    let settings = enable_provider
+        .then(settings_for_credential_write)
+        .transpose()?;
     keys.set(id.cli_name(), &api_key, None);
     keys.save()?;
 
-    if enable_provider {
-        let mut settings = Settings::load();
+    if let Some(mut settings) = settings {
         settings.enable_provider(id);
+        // Auto can select a saved session, which would validate the wrong account.
+        if instantiate_provider(id).routes_saved_api_key() {
+            settings.set_usage_source(id, source_mode_name(SourceMode::OAuth));
+        }
         settings.save()?;
     }
 
@@ -1017,6 +1023,14 @@ fn load_credential_store<T: DeserializeOwned + Default>(
         .map_err(|_| anyhow::anyhow!("{name} could not be parsed; nothing was changed."))
 }
 
+fn settings_for_credential_write() -> anyhow::Result<Settings> {
+    let settings = Settings::load();
+    if settings.load_state.is_unreadable_file() {
+        anyhow::bail!("settings.json could not be read; nothing was changed.");
+    }
+    Ok(settings)
+}
+
 /// Same ceiling the desktop manual-cookie field enforces.
 const MAX_COOKIE_HEADER_LEN: usize = 64 * 1024;
 
@@ -1045,10 +1059,7 @@ fn set_cookie(
 
     let mut cookies: ManualCookies =
         load_credential_store(ManualCookies::cookies_path(), "manual_cookies.json")?;
-    let mut settings = Settings::load();
-    if settings.load_state.is_unreadable_file() {
-        anyhow::bail!("settings.json could not be read; nothing was changed.");
-    }
+    let mut settings = settings_for_credential_write()?;
     apply_set_cookie(
         &mut settings,
         &mut cookies,
@@ -1208,7 +1219,17 @@ fn clear_credential(
     let cleared = clear_stored_credentials(&mut keys, &mut cookies, id, &fields);
     // Nothing stored means nothing to write; a missing file stays missing.
     if cleared.contains(&CredentialField::ApiKey) {
+        let settings = instantiate_provider(id)
+            .routes_saved_api_key()
+            .then(settings_for_credential_write)
+            .transpose()?;
         keys.save()?;
+        if let Some(mut settings) = settings
+            && SourceMode::parse(settings.usage_source(id)) == Some(SourceMode::OAuth)
+        {
+            settings.set_usage_source(id, source_mode_name(SourceMode::Auto));
+            settings.save()?;
+        }
     }
     if cleared.contains(&CredentialField::CookieHeader) {
         cookies.save()?;

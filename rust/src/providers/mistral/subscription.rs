@@ -138,6 +138,17 @@ fn collect_budgets(value: Value, matches: &mut Vec<SubscriptionBudgets>) {
     }
 }
 
+// The public API specifies numbers, unlike the embedded web data which
+// also accepts text. One unusable allowance must not hide its sibling.
+pub(super) fn api_budget(value: &Value) -> Option<SubscriptionBudget> {
+    value.get("initial_budget")?.as_f64()?;
+    let percent = value.get("usage_percentage")?.as_f64()?;
+    if !(0.0..=100.0).contains(&percent) {
+        return None;
+    }
+    parse_budget(value)
+}
+
 fn parse_budget(value: &Value) -> Option<SubscriptionBudget> {
     let object = value.as_object()?;
     let used_percent = number(object.get("usage_percentage")?)?;
