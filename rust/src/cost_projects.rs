@@ -51,18 +51,10 @@ impl ProjectDays {
         projects
     }
 
-    /// Codex sessions belong to their repository root; a linked worktree to the main one.
+    /// Group subdirectories by their own checkout, including linked worktrees.
     fn add_codex(&mut self, cwd: Option<&str>, day: &str, tokens: u64) {
         let (_, _, root) = crate::codex_workspaces::project_identity(cwd);
-        let Some(root) = root else {
-            return self.add(None, day, tokens);
-        };
-        let dot_git = std::path::Path::new(&root).join(".git");
-        // Normalized like every other root, so both spellings are one project.
-        let path = crate::codex_workspaces::main_worktree_root(&dot_git)
-            .and_then(|path| crate::codex_workspaces::project_identity(path.to_str()).2)
-            .unwrap_or(root);
-        self.add(Some(&path), day, tokens);
+        self.add(root.as_deref(), day, tokens);
     }
 
     /// Claude sessions belong to their working directory as recorded.
@@ -180,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_worktree_counts_as_its_repository_claude_keeps_the_folder_and_no_path_is_emitted() {
+    fn linked_worktrees_keep_separate_daily_totals_without_exposing_paths() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("myrepo");
         let admin = repo.join(".git").join("worktrees").join("feature");
@@ -189,13 +181,14 @@ mod tests {
         let tree = dir.path().join("feature-checkout");
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::write(tree.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
-        let other = dir.path().join("other");
-        std::fs::create_dir_all(other.join(".git")).unwrap();
+        let nested = tree.join("src");
+        std::fs::create_dir_all(&nested).unwrap();
 
         let mut projects = ProjectDays::default();
         projects.add_codex(repo.to_str(), "2026-12-15", 10);
+        projects.add_codex(repo.to_str(), "2026-12-16", 5);
         projects.add_codex(tree.to_str(), "2026-12-16", 5);
-        projects.add_codex(other.to_str(), "2026-12-16", 7);
+        projects.add_codex(nested.to_str(), "2026-12-16", 2);
         let mut claude = ProjectDays::default();
         claude.add_claude(tree.to_str(), "2026-12-16", 3);
         assert_eq!(claude.to_json()[0]["name"], "feature-checkout");
@@ -206,7 +199,7 @@ mod tests {
                 {"name": "myrepo", "totalTokens": 15, "daily": [
                     {"date": "2026-12-15", "totalTokens": 10},
                     {"date": "2026-12-16", "totalTokens": 5}]},
-                {"name": "other", "totalTokens": 7, "daily": [
+                {"name": "feature-checkout", "totalTokens": 7, "daily": [
                     {"date": "2026-12-16", "totalTokens": 7}]},
             ])
         );

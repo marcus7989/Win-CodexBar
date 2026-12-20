@@ -790,27 +790,6 @@ fn resolve_project_root(cwd: &Path) -> PathBuf {
     }
 }
 
-/// A linked worktree's `.git` is a file naming its admin directory, whose
-/// `commondir` leads back to the main repository's `.git`.
-pub(crate) fn main_worktree_root(dot_git: &Path) -> Option<PathBuf> {
-    let pointer = std::fs::read_to_string(dot_git).ok()?;
-    let admin = dot_git
-        .parent()?
-        .join(pointer.strip_prefix("gitdir:")?.trim());
-    let common = std::fs::read_to_string(admin.join("commondir")).ok()?;
-    let mut git_dir = PathBuf::new();
-    for part in admin.join(common.trim()).components() {
-        match part {
-            std::path::Component::ParentDir => {
-                git_dir.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => git_dir.push(other),
-        }
-    }
-    (git_dir.file_name()? == ".git").then(|| git_dir.parent().map(Path::to_path_buf))?
-}
-
 fn scope_fingerprint(value: &str) -> String {
     // FNV-1a 64-bit, matching upstream CodexLocalDataScope.
     let mut hash: u64 = 14_695_981_039_346_656_037;
