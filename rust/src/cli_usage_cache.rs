@@ -218,7 +218,7 @@ pub fn cli_opted_in(settings_readable: bool, share_usage_with_cli: bool) -> bool
 pub fn is_credential_access_failure(error: &ProviderError) -> bool {
     matches!(
         error.without_failure_owner(),
-        ProviderError::AuthRequired | ProviderError::NoCookies
+        ProviderError::AuthRequired | ProviderError::AuthRejected { .. } | ProviderError::NoCookies
     )
 }
 

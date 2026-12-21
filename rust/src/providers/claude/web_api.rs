@@ -49,14 +49,14 @@ fn classify_web_http_error(
     headers: &header::HeaderMap,
     body: &[u8],
 ) -> ProviderError {
-    if status == StatusCode::UNAUTHORIZED {
-        return ProviderError::AuthRequired;
+    if status == StatusCode::FORBIDDEN && is_cloudflare_challenge_response(status, headers, body) {
+        return ProviderError::Other(CLOUDFLARE_CHALLENGE_MESSAGE.to_string());
     }
-    if status == StatusCode::FORBIDDEN {
-        if is_cloudflare_challenge_response(status, headers, body) {
-            return ProviderError::Other(CLOUDFLARE_CHALLENGE_MESSAGE.to_string());
-        }
-        return ProviderError::AuthRequired;
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        return ProviderError::AuthRejected {
+            stage: label.to_string(),
+            status: status.as_u16(),
+        };
     }
     ProviderError::Other(format!("Failed to get {label}: {status}"))
 }
@@ -962,7 +962,10 @@ impl Default for ClaudeWebApiFetcher {
 }
 
 fn is_cookie_authentication_failure(error: &ProviderError) -> bool {
-    matches!(error, ProviderError::AuthRequired)
+    matches!(
+        error,
+        ProviderError::AuthRequired | ProviderError::AuthRejected { .. }
+    )
 }
 
 fn cookie_value(cookie_header: &str, name: &str) -> Option<String> {

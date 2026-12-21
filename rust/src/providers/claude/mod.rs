@@ -294,9 +294,10 @@ const CLAUDE_CLI_MIN_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
 /// are never retried.
 fn is_retryable_cli_probe_error(error: &ProviderError) -> bool {
     match error {
-        ProviderError::AuthRequired | ProviderError::OAuth(_) | ProviderError::OAuthExpired(_) => {
-            false
-        }
+        ProviderError::AuthRequired
+        | ProviderError::AuthRejected { .. }
+        | ProviderError::OAuth(_)
+        | ProviderError::OAuthExpired(_) => false,
         ProviderError::Timeout => true,
         ProviderError::Parse(message) => message.to_lowercase().contains("still loading usage"),
         other => {

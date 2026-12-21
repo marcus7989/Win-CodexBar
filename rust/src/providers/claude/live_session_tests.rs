@@ -114,7 +114,10 @@ async fn rejected_saved_fallback_is_cleared() {
 
     let got = run(&server, vec![], Some(SAVED), ProviderError::NoCookies).await;
 
-    assert!(matches!(got.result, Err(ProviderError::AuthRequired)));
+    assert!(matches!(
+        got.result,
+        Err(ProviderError::AuthRejected { .. })
+    ));
     assert!(got.cleared);
 }
 
@@ -156,7 +159,10 @@ async fn signed_out_browser_is_not_replaced_by_the_saved_session() {
     )
     .await;
 
-    assert!(matches!(got.result, Err(ProviderError::AuthRequired)));
+    assert!(matches!(
+        got.result,
+        Err(ProviderError::AuthRejected { .. })
+    ));
     personal.assert_async().await;
 }
 
@@ -183,7 +189,7 @@ async fn rejected_cookie_of_an_added_account_never_falls_back_to_the_computer_lo
     let result = provider.fetch_usage(&ctx).await;
 
     assert!(
-        matches!(result, Err(ProviderError::AuthRequired)),
+        matches!(&result, Err(error) if error.to_string() == "Authentication required (organizations: HTTP 401)"),
         "{result:?}"
     );
     rejected.assert_async().await;

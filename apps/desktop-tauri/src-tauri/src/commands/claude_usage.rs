@@ -110,6 +110,7 @@ fn update_usage(
                 ProviderError::OAuthRevoked(_)
                     | ProviderError::OAuthExpired(_)
                     | ProviderError::AuthRequired
+                    | ProviderError::AuthRejected { .. }
                     | ProviderError::NoCookies
             );
             // Never expose response bodies or credentials through this bridge.

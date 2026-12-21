@@ -388,6 +388,7 @@ fn source_mode_name(mode: SourceMode) -> &'static str {
 fn error_category(err: &ProviderError) -> &'static str {
     match err {
         ProviderError::AuthRequired
+        | ProviderError::AuthRejected { .. }
         | ProviderError::OAuth(_)
         | ProviderError::OAuthExpired(_)
         | ProviderError::OAuthRevoked(_)
