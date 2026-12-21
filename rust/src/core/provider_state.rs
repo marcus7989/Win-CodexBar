@@ -74,6 +74,7 @@ impl ProviderError {
             ProviderError::OAuth(_) => ProviderStateKind::NeedsAuthentication,
             ProviderError::OAuthTransient(_) => ProviderStateKind::Unknown,
             ProviderError::AuthRequired
+            | ProviderError::AuthRejected { .. }
             | ProviderError::NoCookies
             | ProviderError::BrowserSignInRequired { .. } => ProviderStateKind::NeedsAuthentication,
             ProviderError::Network(_)

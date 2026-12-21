@@ -14,6 +14,11 @@ pub enum ProviderError {
     #[error("Authentication required")]
     AuthRequired,
 
+    /// claude.ai refused a web request with 401 or a plain 403: which request
+    /// (`organizations` or `usage`) and which status.
+    #[error("Authentication required ({stage}: HTTP {status})")]
+    AuthRejected { stage: String, status: u16 },
+
     #[error("OAuth error: {0}")]
     OAuth(String),
 

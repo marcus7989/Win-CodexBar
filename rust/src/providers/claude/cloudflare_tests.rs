@@ -43,7 +43,7 @@ fn just_a_moment_fixture_is_detected_only_in_the_bounded_prefix() {
             &header::HeaderMap::new(),
             &late_marker,
         ),
-        ProviderError::AuthRequired
+        ProviderError::AuthRejected { .. }
     ));
 }
 
@@ -62,7 +62,7 @@ fn ordinary_forbidden_and_all_unauthorized_responses_stay_auth_failures() {
             &challenge_headers,
             b"Just a moment",
         ),
-        ProviderError::AuthRequired
+        ProviderError::AuthRejected { .. }
     ));
     assert!(matches!(
         classify_web_http_error(
@@ -71,6 +71,22 @@ fn ordinary_forbidden_and_all_unauthorized_responses_stay_auth_failures() {
             &header::HeaderMap::new(),
             b"permission denied",
         ),
-        ProviderError::AuthRequired
+        ProviderError::AuthRejected { .. }
     ));
+}
+
+#[test]
+fn auth_failures_name_the_request_and_the_status() {
+    let text = |label: &str, status: StatusCode| {
+        classify_web_http_error(label, status, &header::HeaderMap::new(), b"denied").to_string()
+    };
+
+    assert_eq!(
+        text("organizations", StatusCode::UNAUTHORIZED),
+        "Authentication required (organizations: HTTP 401)"
+    );
+    assert_eq!(
+        text("usage", StatusCode::FORBIDDEN),
+        "Authentication required (usage: HTTP 403)"
+    );
 }

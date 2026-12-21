@@ -102,7 +102,10 @@ async fn unauthorized_and_rate_limited_responses_are_not_retried() {
         let error = get_usage(&server).await.err().unwrap();
 
         match status {
-            401 => assert!(matches!(error, ProviderError::AuthRequired)),
+            401 => assert_eq!(
+                error.to_string(),
+                "Authentication required (usage: HTTP 401)"
+            ),
             _ => assert!(matches!(error, ProviderError::Other(message) if message.contains("429"))),
         }
         first.assert_async().await;
@@ -139,7 +142,10 @@ async fn ordinary_forbidden_retries_and_a_second_forbidden_is_an_auth_failure() 
 
     let error = get_usage(&server).await.err().unwrap();
 
-    assert!(matches!(error, ProviderError::AuthRequired));
+    assert_eq!(
+        error.to_string(),
+        "Authentication required (usage: HTTP 403)"
+    );
     first.assert_async().await;
     retry.assert_async().await;
 }
@@ -148,6 +154,7 @@ fn describe(result: Result<String, ProviderError>) -> String {
     match result {
         Ok(value) => format!("ok {value}"),
         Err(ProviderError::AuthRequired) => "auth".to_string(),
+        Err(error @ ProviderError::AuthRejected { .. }) => format!("auth {error}"),
         Err(ProviderError::Parse(message)) => format!("parse {message}"),
         Err(ProviderError::Other(message)) => format!("other {message}"),
         Err(other) => format!("unexpected {other:?}"),
@@ -160,8 +167,16 @@ async fn organization_lookup_maps_the_organization_list_statuses() {
     let rows: [(usize, &str, &str); 6] = [
         (200, r#"[{"uuid": "org-9", "name": "Team"}]"#, "ok org-9"),
         (200, "[]", "parse No organizations found"),
-        (401, "{}", "auth"),
-        (403, "permission denied", "auth"),
+        (
+            401,
+            "{}",
+            "auth Authentication required (organizations: HTTP 401)",
+        ),
+        (
+            403,
+            "permission denied",
+            "auth Authentication required (organizations: HTTP 403)",
+        ),
         (403, "<title>Just a moment...</title>", &cloudflare),
         (
             500,
