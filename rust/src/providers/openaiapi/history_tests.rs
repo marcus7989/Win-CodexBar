@@ -167,6 +167,45 @@ fn upstream_fixture_buckets_into_two_days() {
 }
 
 #[test]
+fn admin_spend_is_informational_without_a_reset() {
+    use crate::cli::usage::usage_row;
+    let mut result = result_from_admin_usage(
+        &[cost_bucket_at(NOW, 8.5, None)],
+        &[completions_bucket(NOW, vec![completion(None, 0, 0, 42)])],
+        now(),
+        None,
+    )
+    .unwrap();
+    assert!(result.usage.primary.is_informational);
+    assert!(!result.usage.primary.usage_known());
+    assert!(result.usage.primary.resets_at.is_none());
+    let row = usage_row(ProviderId::OpenAIApi, &result, None);
+    assert_eq!(row["cost"]["used"], 8.5);
+    let usage = &row["usage"];
+    assert_eq!(usage.get("primary"), Some(&serde_json::Value::Null));
+    let cost = &usage["providerCost"];
+    assert_eq!(cost["limit"], 0.0);
+    assert_eq!(cost["used"], 8.5);
+    assert_eq!(cost["currencyCode"], "USD");
+    assert_eq!(cost["period"], "Last 30 days");
+    let history = &usage["openAIAPIUsage"];
+    assert_eq!(history["historyDays"], 30);
+    assert_eq!(history["daily"].as_array().unwrap().len(), 30);
+    assert_eq!(history["daily"][29]["costUSD"], 8.5);
+    assert_eq!(history["daily"][29]["requests"], 42);
+    assert_eq!(history["daily"][29]["day"], "2023-11-17");
+    assert!(
+        usage_row(ProviderId::Groq, &result, None)["usage"]
+            .get("openAIAPIUsage")
+            .is_none()
+    );
+    result.open_ai_api_usage = None;
+    let missing = usage_row(ProviderId::OpenAIApi, &result, None);
+    assert!(missing["usage"]["openAIAPIUsage"]["daily"].is_null());
+    assert_eq!(missing["usage"]["providerCost"]["used"], 8.5);
+}
+
+#[test]
 fn upstream_fixture_result_carries_history_and_summary() {
     let result = result_from_admin_usage(
         &upstream_costs(),
