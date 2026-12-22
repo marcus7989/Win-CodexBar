@@ -494,17 +494,11 @@ fn result_from_admin_usage(
             *line_item_costs.entry(&item.name).or_default() += item.cost_usd;
         }
     }
-    let start = daily
-        .first()
-        .and_then(|day| Utc.timestamp_opt(day.start_time, 0).single());
     let project_id = project_id.filter(|id| !id.is_empty());
 
-    let mut usage = UsageSnapshot::new(RateWindow::with_details(
-        0.0,
-        None,
-        start,
-        Some(format!("${cost_total:.2} over last {HISTORY_DAYS} days")),
-    ))
+    let mut usage = UsageSnapshot::new(RateWindow::informational(format!(
+        "${cost_total:.2} over last {HISTORY_DAYS} days"
+    )))
     .with_extra_rate_window(
         "requests",
         "Requests",
@@ -561,6 +555,44 @@ fn result_from_admin_usage(
         result = result.with_open_ai_api_usage(history);
     }
     Ok(result)
+}
+
+/// Match CodexBar's Admin reading on both JSON paths. Groq shares the
+/// in-memory history type. Never publish its history as OpenAI usage.
+pub(crate) fn append_admin_usage(
+    provider: ProviderId,
+    result: &ProviderFetchResult,
+    usage: &mut serde_json::Value,
+) {
+    use serde_json::json;
+
+    if provider != ProviderId::OpenAIApi || result.source_label != "admin-api" {
+        return;
+    }
+    let Some(cost) = &result.cost else { return };
+    usage["primary"] = serde_json::Value::Null;
+    usage["providerCost"] = json!({
+        "used": cost.used, "limit": cost.limit.unwrap_or_default(),
+        "currencyCode": cost.currency_code, "period": cost.period, "updatedAt": cost.updated_at,
+    });
+    let daily = result
+        .open_ai_api_usage
+        .as_ref()
+        .map(|history| history.daily.iter().map(admin_day_json).collect::<Vec<_>>());
+    usage["openAIAPIUsage"] = json!({
+        "historyDays": HISTORY_DAYS, "updatedAt": result.usage.updated_at, "daily": daily,
+    });
+}
+
+fn admin_day_json(day: &crate::core::OpenAiApiDailyUsage) -> serde_json::Value {
+    let start = DateTime::from_timestamp(day.start_time, 0);
+    serde_json::json!({
+        "day": start.map(|t| t.date_naive()), "startTime": start,
+        "endTime": DateTime::from_timestamp(day.end_time, 0),
+        "costUSD": day.cost_usd, "requests": day.requests,
+        "inputTokens": day.input_tokens, "cachedInputTokens": day.cached_input_tokens,
+        "outputTokens": day.output_tokens, "totalTokens": day.total_tokens,
+    })
 }
 
 /// A missing, null or blank amount counts as zero; a present but non-numeric or

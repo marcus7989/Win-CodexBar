@@ -28,10 +28,8 @@ use crate::cli::cost_period::{cost_totals_json, rolling_window_days, stamp_perio
 use crate::cli::error_kind::{
     ERROR_KIND_TIMEOUT, ERROR_KIND_UNKNOWN, error_row, provider_error_row,
 };
-use crate::cli::usage::{ProviderSelection, apply_stored_credentials, usage_pace_json};
-use crate::core::{
-    CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, instantiate_provider,
-};
+use crate::cli::usage::{ProviderSelection, apply_stored_credentials, usage_row};
+use crate::core::{CostScanOptions, FetchContext, ProviderId, instantiate_provider};
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
 use crate::settings::{ManualCookies, Settings};
@@ -181,29 +179,9 @@ async fn fetch_usage_row(
     };
     let provider = instantiate_provider(provider_id);
     match provider.fetch_usage(&ctx).await {
-        Ok(result) => usage_row(provider_id, result, pace_work_days),
+        Ok(result) => usage_row(provider_id, &result, pace_work_days),
         Err(error) => provider_error_row(provider.as_ref(), &error),
     }
-}
-
-/// A successful `/usage` row. `pace` uses the same rules as `usage --json`
-/// and is omitted when no lane yields one.
-fn usage_row(
-    provider_id: ProviderId,
-    result: ProviderFetchResult,
-    pace_work_days: Option<u8>,
-) -> Value {
-    let pace = usage_pace_json(provider_id, &result.usage, pace_work_days);
-    let mut row = json!({
-        "provider": provider_id.cli_name(),
-        "source": result.source_label,
-        "usage": result.usage,
-        "cost": result.cost,
-    });
-    if let Some(pace) = pace {
-        row["pace"] = pace;
-    }
-    row
 }
 
 /// `/usage` rows in `providers` order (upstream `serveCollectUsageOutputs`).
@@ -430,6 +408,7 @@ fn daily_json_with_incomplete(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ProviderFetchResult;
 
     #[test]
     fn manual_source_usage_row() {
@@ -717,7 +696,7 @@ mod tests {
         );
         let row = usage_row(
             ProviderId::Codex,
-            ProviderFetchResult::new(usage, "oauth"),
+            &ProviderFetchResult::new(usage, "oauth"),
             None,
         );
 
@@ -765,7 +744,7 @@ mod tests {
         let expected = |work_days: Option<u8>| {
             usage_row(
                 ProviderId::Codex,
-                ProviderFetchResult::new(usage.clone(), "oauth"),
+                &ProviderFetchResult::new(usage.clone(), "oauth"),
                 work_days,
             )["pace"]["secondary"]["expectedUsedPercent"]
                 .as_f64()
@@ -781,7 +760,7 @@ mod tests {
 
         let row = usage_row(
             ProviderId::Codex,
-            ProviderFetchResult::new(UsageSnapshot::new(RateWindow::new(10.0)), "oauth"),
+            &ProviderFetchResult::new(UsageSnapshot::new(RateWindow::new(10.0)), "oauth"),
             None,
         );
 

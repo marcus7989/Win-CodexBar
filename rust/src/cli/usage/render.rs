@@ -22,12 +22,10 @@ pub fn render_text_error(provider_id: ProviderId, error_msg: &str, use_color: bo
     format!("{}  Error: {}", header, error_msg)
 }
 
-/// `pace_work_days` is `Settings::weekly_progress_work_days`; it only changes
-/// pace on 10080-minute windows (upstream `CLIRenderer.computePace`).
-pub fn render_json_result(
+/// Common fields of a successful `usage --json` and `serve /usage` reading.
+pub(crate) fn usage_row(
     provider_id: ProviderId,
-    result: ProviderFetchResult,
-    status: Option<&StatusInfo>,
+    result: &ProviderFetchResult,
     pace_work_days: Option<u8>,
 ) -> serde_json::Value {
     let pace = usage_pace_json(provider_id, &result.usage, pace_work_days);
@@ -40,6 +38,19 @@ pub fn render_json_result(
     if let Some(pace) = pace {
         json_result["pace"] = pace;
     }
+    crate::providers::openaiapi::append_admin_usage(provider_id, result, &mut json_result["usage"]);
+    json_result
+}
+
+/// `pace_work_days` is `Settings::weekly_progress_work_days`; it only changes
+/// pace on 10080-minute windows (upstream `CLIRenderer.computePace`).
+pub fn render_json_result(
+    provider_id: ProviderId,
+    result: ProviderFetchResult,
+    status: Option<&StatusInfo>,
+    pace_work_days: Option<u8>,
+) -> serde_json::Value {
+    let mut json_result = usage_row(provider_id, &result, pace_work_days);
 
     if !result.inventory.is_empty() {
         json_result["inventory"] = serde_json::Value::Array(
@@ -91,7 +102,7 @@ pub fn render_json_result(
 
 /// The optional `pace` object shared by `usage --json` rows and `serve`
 /// `/usage` rows. `None` when neither lane yields a pace.
-pub(in crate::cli) fn usage_pace_json(
+fn usage_pace_json(
     provider_id: ProviderId,
     usage: &UsageSnapshot,
     pace_work_days: Option<u8>,
