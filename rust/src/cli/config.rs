@@ -103,6 +103,19 @@ pub enum ConfigCommand {
         #[command(flatten)]
         output: ConfigOutputArgs,
     },
+    /// Show or set whether a provider (or every provider with a browser cookie
+    /// source, `all`) may read browser cookies: off, auto, or default (drop the
+    /// saved choice). Without a value it only reports the current state.
+    CookieSource {
+        /// Provider CLI name or alias, or `all`
+        #[arg(value_name = "PROVIDER|all")]
+        target: String,
+        /// off, auto, or default; leave out to only report
+        #[arg(value_enum, value_name = "SOURCE")]
+        source: Option<CookieSourceChoice>,
+        #[command(flatten)]
+        output: ConfigOutputArgs,
+    },
     /// Remove a provider's stored API key and/or manual cookie (both by default)
     ClearCredential {
         #[command(flatten)]
@@ -157,6 +170,17 @@ pub enum PreferencesAction {
         #[arg(long)]
         file: std::path::PathBuf,
     },
+}
+
+/// `config cookie-source` value.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieSourceChoice {
+    /// Never read browser cookies
+    Off,
+    /// Read browser cookies
+    Auto,
+    /// Drop the saved choice: the provider's own default applies again
+    Default,
 }
 
 /// `config claude-code-credentials` action.
@@ -258,6 +282,11 @@ pub async fn run(args: ConfigArgs) -> anyhow::Result<()> {
             no_enable,
             output,
         } => set_cookie(target.name(), cookie.as_deref(), stdin, !no_enable, output),
+        ConfigCommand::CookieSource {
+            target,
+            source,
+            output,
+        } => cookie_source(&target, source, output),
         ConfigCommand::ClearCredential {
             target,
             api_key,
@@ -795,6 +824,115 @@ async fn set_api_key(
 
     let suffix = if enable_provider { " and enabled" } else { "" };
     println!("Config: stored API key for {}{suffix}", id.display_name());
+    Ok(())
+}
+
+/// Providers that may read a browser: those with a cookie domain, and Hugging
+/// Face, whose optional wallet read takes a browser cookie without one.
+fn reads_browser_cookies(id: ProviderId) -> bool {
+    id.cookie_domain().is_some() || id == ProviderId::HuggingFace
+}
+
+/// The providers `config cookie-source` acts on: `all` is every provider that
+/// may read a browser, otherwise the one provider named.
+fn cookie_source_targets(raw: &str) -> anyhow::Result<Vec<ProviderId>> {
+    if raw.trim().eq_ignore_ascii_case("all") {
+        return Ok(ProviderId::all()
+            .iter()
+            .copied()
+            .filter(|id| reads_browser_cookies(*id))
+            .collect());
+    }
+    let id = parse_provider(raw)?;
+    if !reads_browser_cookies(id) {
+        anyhow::bail!("{raw} does not support config cookies.");
+    }
+    Ok(vec![id])
+}
+
+/// Pure part of `config cookie-source`: only the choice, nothing is saved and
+/// no saved cookie is deleted here.
+fn apply_cookie_source(settings: &mut Settings, ids: &[ProviderId], choice: CookieSourceChoice) {
+    for id in ids {
+        match choice {
+            CookieSourceChoice::Off => settings.set_cookie_source(*id, "off"),
+            CookieSourceChoice::Auto => settings.set_cookie_source(*id, "auto"),
+            CookieSourceChoice::Default => settings.clear_cookie_source(*id),
+        }
+    }
+}
+
+/// `config cookie-source` JSON result.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ConfigCookieSourceResult {
+    /// `off` when every listed provider is off, `on` when none is, else `mixed`.
+    browser_cookies: &'static str,
+    providers: Vec<ConfigCookieSourceProvider>,
+    config_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ConfigCookieSourceProvider {
+    provider: String,
+    cookie_source: String,
+}
+
+fn cookie_source_state(settings: &Settings, ids: &[ProviderId]) -> ConfigCookieSourceResult {
+    let providers: Vec<ConfigCookieSourceProvider> = ids
+        .iter()
+        .map(|id| ConfigCookieSourceProvider {
+            provider: id.cli_name().to_string(),
+            cookie_source: settings.cookie_source(*id).trim().to_ascii_lowercase(),
+        })
+        .collect();
+    let off = providers
+        .iter()
+        .filter(|p| p.cookie_source == "off")
+        .count();
+    let browser_cookies = match off {
+        0 => "on",
+        n if n == providers.len() => "off",
+        _ => "mixed",
+    };
+    ConfigCookieSourceResult {
+        browser_cookies,
+        providers,
+        config_path: Settings::settings_path().map(|path| path.display().to_string()),
+    }
+}
+
+/// `config cookie-source`: report, or set and then forget the saved browser
+/// cookie of a provider that was switched off (the same call, after a saved
+/// choice, as the Settings window makes).
+fn cookie_source(
+    target: &str,
+    choice: Option<CookieSourceChoice>,
+    output: ConfigOutputArgs,
+) -> anyhow::Result<()> {
+    let ids = cookie_source_targets(target)?;
+    let mut settings = Settings::load();
+    if settings.load_state.is_unreadable_file() {
+        anyhow::bail!("settings.json could not be read; nothing was changed.");
+    }
+    if let Some(choice) = choice {
+        apply_cookie_source(&mut settings, &ids, choice);
+        settings.save()?;
+        if choice == CookieSourceChoice::Off {
+            for id in &ids {
+                crate::settings::forget_saved_browser_cookie(*id, "off");
+            }
+        }
+    }
+    let state = cookie_source_state(&settings, &ids);
+    if output.is_json() {
+        return output.print_json(&state);
+    }
+    for provider in &state.providers {
+        println!("{}: {}", provider.provider, provider.cookie_source);
+    }
+    println!("Config: browser cookies {}", state.browser_cookies);
     Ok(())
 }
 

@@ -207,6 +207,25 @@ struct UsageResponse {
     iguana_necktie: Option<serde_json::Value>,
 }
 
+impl UsageResponse {
+    /// A free personal organization answers with no measured window at all; a
+    /// Team or Pro one has at least one of the session, weekly or model
+    /// windows, in the legacy fields or in `limits[]`.
+    fn has_windows(&self) -> bool {
+        [
+            &self.five_hour,
+            &self.seven_day,
+            &self.seven_day_opus,
+            &self.seven_day_sonnet,
+        ]
+        .into_iter()
+        .any(|window| window.as_ref().is_some_and(|w| w.utilization.is_some()))
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
+            || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
+    }
+}
+
 /// Display row for the promotional cloud-credits block, when present and valid.
 fn cloud_credits_row(usage: &UsageResponse, now: DateTime<Utc>) -> Option<ProviderDisplayDetail> {
     usage
@@ -402,9 +421,16 @@ impl ClaudeWebApiFetcher {
         ];
 
         use crate::browser::cookie_cache::CookieHeaderCache;
-        let mut sessions = crate::providers::unscoped_browser_cookie_sessions(&domains);
-        let cached = CookieHeaderCache::load(crate::core::ProviderId::Claude)
-            .map(|entry| entry.cookie_header);
+        let settings = crate::settings::Settings::load();
+        let mut sessions = browser_sessions(
+            &settings,
+            crate::browser::session_scan::SystemCookieStore,
+            &domains,
+        );
+        let cached = saved_browser_header(&settings, || {
+            CookieHeaderCache::load(crate::core::ProviderId::Claude)
+                .map(|entry| entry.cookie_header)
+        });
         self.fetch_live_session_first(
             &mut sessions,
             cached,
@@ -478,8 +504,23 @@ impl ClaudeWebApiFetcher {
         let org_id = self.get_organization_id(cookie_header, &headers).await?;
         tracing::debug!("Got organization ID: {}", org_id);
 
-        // Step 2: Fetch usage data
-        let usage = self.get_usage(&org_id, &headers).await?;
+        // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
+        // organization, which has no window: then the first other organization
+        // with windows is read; else the first stays. A `lastActiveOrg` cookie
+        // is the user's own choice and stays.
+        let mut org_id = org_id;
+        let mut usage = self.get_usage(&org_id, &headers).await?;
+        if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
+            for other in self.other_organization_ids(&org_id, &headers).await {
+                if let Ok(other_usage) = self.get_usage(&other, &headers).await
+                    && other_usage.has_windows()
+                {
+                    org_id = other;
+                    usage = other_usage;
+                    break;
+                }
+            }
+        }
 
         // Step 3: Fetch extra usage (credits) - optional
         let extra_usage = self
@@ -619,6 +660,27 @@ impl ClaudeWebApiFetcher {
             .ok_or_else(|| ProviderError::Parse("No organizations found".to_string()))
     }
 
+    /// The organizations besides `chosen`, in list order; empty when the list
+    /// cannot be read.
+    async fn other_organization_ids(
+        &self,
+        chosen: &str,
+        headers: &reqwest::header::HeaderMap,
+    ) -> Vec<String> {
+        let url = format!("{}/organizations", self.base_url);
+        match self
+            .get_json::<Vec<Organization>>(&url, headers, "organizations")
+            .await
+        {
+            Ok(orgs) => orgs
+                .into_iter()
+                .map(|o| o.uuid)
+                .filter(|uuid| uuid != chosen)
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// Get usage data.
     ///
     /// The first request opts in to the `cedar_ember` limit-reset block. A
@@ -755,12 +817,17 @@ impl ClaudeWebApiFetcher {
         self.get_json(&url, headers, "account").await
     }
 
-    /// Convert a usage window to a RateWindow
-    fn to_rate_window(&self, window: &UsageWindow, window_minutes: Option<u32>) -> RateWindow {
+    /// Convert a usage window to a RateWindow. A window without `utilization`
+    /// was not measured and is no window, as on the OAuth path.
+    fn to_rate_window(
+        &self,
+        window: &UsageWindow,
+        window_minutes: Option<u32>,
+    ) -> Option<RateWindow> {
         // `utilization` is already expressed in percent units: `1.0` means 1%,
         // not 100%. Treating values <= 1 as fractions reported a 1% session as a
         // fully consumed quota.
-        let used_percent = window.utilization.unwrap_or(0.0);
+        let used_percent = window.utilization?;
 
         let resets_at = window
             .resets_at
@@ -769,7 +836,12 @@ impl ClaudeWebApiFetcher {
 
         let reset_description = resets_at.map(Self::format_reset_time);
 
-        RateWindow::with_details(used_percent, window_minutes, resets_at, reset_description)
+        Some(RateWindow::with_details(
+            used_percent,
+            window_minutes,
+            resets_at,
+            reset_description,
+        ))
     }
 
     /// Build (primary, secondary, model_specific) rate windows from a usage
@@ -793,7 +865,7 @@ impl ClaudeWebApiFetcher {
                 usage
                     .five_hour
                     .as_ref()
-                    .map(|w| self.to_rate_window(w, Some(300))) // 5 hours = 300 minutes
+                    .and_then(|w| self.to_rate_window(w, Some(300))) // 5 hours = 300 minutes
             })
             .unwrap_or_else(RateWindow::no_active_session);
 
@@ -802,14 +874,19 @@ impl ClaudeWebApiFetcher {
             usage
                 .seven_day
                 .as_ref()
-                .map(|w| self.to_rate_window(w, Some(10080))) // 7 days = 10080 minutes
+                .and_then(|w| self.to_rate_window(w, Some(10080))) // 7 days = 10080 minutes
         });
 
         let model_specific = usage
             .seven_day_opus
             .as_ref()
-            .or(usage.seven_day_sonnet.as_ref())
-            .map(|w| self.to_rate_window(w, Some(10080)));
+            .and_then(|w| self.to_rate_window(w, Some(10080)))
+            .or_else(|| {
+                usage
+                    .seven_day_sonnet
+                    .as_ref()
+                    .and_then(|w| self.to_rate_window(w, Some(10080)))
+            });
 
         (primary, secondary, model_specific)
     }
@@ -834,6 +911,9 @@ impl ClaudeWebApiFetcher {
 
         if let Some(m) = model_specific {
             snapshot = snapshot.with_model_specific(m);
+            let opus = usage.seven_day_opus.as_ref().and_then(|w| w.utilization);
+            let name = if opus.is_some() { "Opus" } else { "Sonnet" };
+            snapshot.model_specific_label = Some(name.to_string());
         }
 
         append_web_extra_windows(
@@ -841,12 +921,12 @@ impl ClaudeWebApiFetcher {
             usage
                 .seven_day_oauth_apps
                 .as_ref()
-                .map(|w| self.to_rate_window(w, Some(10080))),
+                .and_then(|w| self.to_rate_window(w, Some(10080))),
             super::scoped_weekly::scoped_weekly_windows(&usage.limits),
             usage
                 .seven_day_routines
                 .as_ref()
-                .map(|w| self.to_rate_window(w, Some(10080))),
+                .and_then(|w| self.to_rate_window(w, Some(10080))),
         );
 
         let mut cost = web_extra_cost(extra_usage);
@@ -1007,9 +1087,54 @@ fn append_web_extra_windows(
     }
 }
 
+/// Browsers are read only under the automatic cookie source. `manual` (the
+/// engine default) and `off` never read one, whichever command or serve row
+/// asks: the pasted header, the token account and Claude Code's login are the
+/// ways in then.
+pub(super) fn browser_cookies_selected(settings: &crate::settings::Settings) -> bool {
+    matches!(
+        settings
+            .claude_cookie_source()
+            .to_ascii_lowercase()
+            .as_str(),
+        "auto" | "browser" | "web"
+    )
+}
+
+/// The header saved from an earlier browser import. `off` means no browser
+/// sign-in at all, so it is neither loaded nor sent. Under `manual` (the
+/// default) it stays usable until it expires: using it reads no browser.
+fn saved_browser_header(
+    settings: &crate::settings::Settings,
+    load: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if settings.claude_cookie_source().eq_ignore_ascii_case("off") {
+        return None;
+    }
+    load()
+}
+
+/// The browser sessions Claude may try under `settings`: none unless
+/// [`browser_cookies_selected`], so nothing is copied or decrypted.
+fn browser_sessions<S: crate::browser::session_scan::BrowserCookieStore>(
+    settings: &crate::settings::Settings,
+    store: S,
+    domains: &[&str],
+) -> crate::providers::BrowserCookieSessions<S> {
+    let ctx = crate::core::FetchContext {
+        manual_cookie_missing: !browser_cookies_selected(settings),
+        ..crate::core::FetchContext::default()
+    };
+    crate::providers::browser_cookie_sessions_from(store, &ctx, domains)
+}
+
 #[cfg(test)]
 #[path = "web_api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "browser_source_tests.rs"]
+mod browser_source_tests;
 
 #[cfg(test)]
 #[path = "cloudflare_tests.rs"]

@@ -307,6 +307,10 @@ pub struct UsageSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_specific: Option<RateWindow>,
 
+    /// What the model lane is, named by the provider that fills it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_specific_label: Option<String>,
+
     /// Whether `model_specific` came from Codex's explicit code-review lane.
     /// Internal-only metadata keeps generic positional fallbacks out of metrics.
     #[serde(skip)]
@@ -351,6 +355,7 @@ impl UsageSnapshot {
             secondary_label: None,
             secondary_label_key: None,
             model_specific: None,
+            model_specific_label: None,
             model_specific_is_code_review: false,
             tertiary: None,
             extra_rate_windows: Vec::new(),
@@ -397,6 +402,7 @@ impl UsageSnapshot {
     pub(crate) fn with_code_review(mut self, code_review: RateWindow) -> Self {
         self.model_specific = Some(code_review);
         self.model_specific_is_code_review = true;
+        self.model_specific_label = Some("Code review".to_string());
         self
     }
 
@@ -509,6 +515,7 @@ mod internal_projection_tests {
 
         assert!(json.get("model_specific_is_code_review").is_none());
         assert!(json.get("modelSpecificIsCodeReview").is_none());
+        assert_eq!(json["model_specific_label"], "Code review");
     }
 }
 

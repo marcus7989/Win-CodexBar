@@ -60,6 +60,7 @@ pub use manual_cookies::*;
 pub use model_rate_limits::{ModelRateLimit, rate_limit_number};
 pub use optional_details::provider_has_optional_details;
 pub use preferences_document::*;
+pub use provider_accessors::forget_saved_browser_cookie;
 pub use provider_workspace::*;
 use raw::RawSettings;
 pub use spend_dashboard::*;

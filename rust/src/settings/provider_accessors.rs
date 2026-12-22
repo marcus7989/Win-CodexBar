@@ -51,6 +51,13 @@ impl Settings {
         self.provider_config_mut(id).cookie_source = Some(source.into());
     }
 
+    /// Drop the saved cookie source of `id`, so it follows its default again.
+    pub fn clear_cookie_source(&mut self, id: ProviderId) {
+        if let Some(config) = self.provider_configs.get_mut(&id) {
+            config.cookie_source = None;
+        }
+    }
+
     /// Usage source for `id`, or the default `"auto"` if unset.
     pub fn usage_source(&self, id: ProviderId) -> &str {
         self.provider_configs
@@ -533,5 +540,34 @@ impl Settings {
             return override_color.trim().to_string();
         }
         crate::core::brand_color(id).to_string()
+    }
+}
+
+/// Switching Claude's cookie source to Off deletes the header saved from an
+/// earlier browser import, so no browser cookie stays behind. Manual keeps it
+/// (it stays usable until it expires); a header the user pasted is not part
+/// of that cache and is never touched. Called by the Settings window after it
+/// saved the choice, not by `set_cookie_source`, which tests call freely.
+pub fn forget_saved_browser_cookie(id: ProviderId, source: &str) {
+    if clears_saved_browser_cookie(id, source) {
+        crate::browser::cookie_cache::CookieHeaderCache::clear(id);
+    }
+}
+
+fn clears_saved_browser_cookie(id: ProviderId, source: &str) -> bool {
+    id == ProviderId::Claude && source.trim().eq_ignore_ascii_case("off")
+}
+
+#[cfg(test)]
+mod saved_browser_cookie_tests {
+    use super::*;
+
+    #[test]
+    fn only_switching_claude_off_deletes_the_saved_browser_cookie() {
+        assert!(clears_saved_browser_cookie(ProviderId::Claude, "off"));
+        assert!(clears_saved_browser_cookie(ProviderId::Claude, " Off "));
+        assert!(!clears_saved_browser_cookie(ProviderId::Claude, "manual"));
+        assert!(!clears_saved_browser_cookie(ProviderId::Claude, "auto"));
+        assert!(!clears_saved_browser_cookie(ProviderId::Codex, "off"));
     }
 }

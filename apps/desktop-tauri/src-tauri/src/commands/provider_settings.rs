@@ -366,7 +366,11 @@ pub fn set_provider_cookie_source(provider_id: String, source: String) -> Result
     }
     let mut settings = Settings::load();
     provider_cookie_source_set(&mut settings, &provider_id, source.to_string())?;
-    settings.save().map_err(|e| e.to_string())
+    settings.save().map_err(|e| e.to_string())?;
+    if let Some(id) = cookie_source_provider(&provider_id) {
+        codexbar::settings::forget_saved_browser_cookie(id, source);
+    }
+    Ok(())
 }
 
 fn region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {

@@ -331,6 +331,21 @@ fn plain_usage_queries_the_enabled_providers() {
 }
 
 #[test]
+fn only_several_providers_get_a_deadline() {
+    let deadline = |provider: &str| {
+        let args = UsageArgs {
+            provider: Some(provider.to_string()),
+            ..Default::default()
+        };
+        UsageCommand::from_args_with(args, no_settings_read)
+            .unwrap()
+            .deadline
+    };
+    assert!(deadline("claude").is_none());
+    assert!(deadline("both").is_some());
+}
+
+#[test]
 fn account_requires_one_provider_including_the_enabled_default() {
     let with_account = || UsageArgs {
         account: Some("work".to_string()),
@@ -574,6 +589,17 @@ fn primary_label_override_is_shared_by_full_and_brief_renderers() {
     assert!(full.contains("Monthly:"));
     assert!(brief.contains("Grok: Monthly 42%"));
     assert!(!brief.contains("Credits 42%"));
+}
+
+#[test]
+fn long_model_lane_name_keeps_its_space_before_the_bar() {
+    let mut usage =
+        UsageSnapshot::new(RateWindow::new(1.0)).with_model_specific(RateWindow::new(20.0));
+    usage.model_specific_label = Some("Gemini Flash".to_string());
+
+    let output = render_text(ProviderId::Antigravity, &fetch_result(usage), false);
+
+    assert!(output.contains("Gemini Flash: ["), "{output}");
 }
 
 #[test]

@@ -332,6 +332,31 @@ pub fn build_fetch_context(
     }
 }
 
+/// `off` for the paths that do not build their context here: `usage`,
+/// `diagnose`, serve's `/usage` and serve's ordinary rows start from a default
+/// context, which carries no cookie source, so providers still read a browser
+/// under `off`. Under `off` the context takes the routing this builder gives
+/// the desktop refresh. Any other cookie source leaves it alone, and so does an
+/// explicit source. Claude is left out: it reads no browser under `off` by
+/// itself (`browser_cookies_selected`), and the builder's OAuth-only routing for
+/// it would drop the Claude CLI from its automatic chain.
+pub fn apply_cookie_off(id: ProviderId, settings: &Settings, ctx: &mut FetchContext) {
+    if id == ProviderId::Claude || settings.cookie_source(id) != "off" {
+        return;
+    }
+    let routed = build_fetch_context(
+        id,
+        settings,
+        &ManualCookies::default(),
+        &ApiKeys::load(),
+        None,
+    );
+    if ctx.source_mode == SourceMode::Auto {
+        ctx.source_mode = routed.source_mode;
+    }
+    ctx.manual_cookie_missing |= routed.manual_cookie_missing;
+}
+
 /// Whether a selected token account's saved session is inactive for `id` under
 /// the current settings. A provider that owns its credential lane (Command
 /// Code) uses the saved session only under the `manual` cookie source with a
@@ -396,4 +421,54 @@ pub fn provider_cookie_domain(id: ProviderId, settings: &Settings) -> Option<&'s
         ));
     }
     id.cookie_domain()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn routed(id: ProviderId, cookie_source: &str, source_mode: SourceMode) -> FetchContext {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(id, cookie_source);
+        let mut ctx = FetchContext {
+            source_mode,
+            ..FetchContext::default()
+        };
+        apply_cookie_off(id, &settings, &mut ctx);
+        ctx
+    }
+
+    #[test]
+    fn off_routes_cookie_providers_like_the_desktop_refresh() {
+        for id in [ProviderId::Cursor, ProviderId::Factory] {
+            assert_eq!(
+                routed(id, "off", SourceMode::Auto).source_mode,
+                SourceMode::Cli
+            );
+        }
+        assert!(routed(ProviderId::Cursor, "off", SourceMode::Auto).manual_cookie_missing);
+    }
+
+    #[test]
+    fn other_cookie_sources_and_explicit_sources_are_left_alone() {
+        for source in ["manual", "auto"] {
+            let ctx = routed(ProviderId::Cursor, source, SourceMode::Auto);
+            assert_eq!(ctx.source_mode, SourceMode::Auto);
+            assert!(!ctx.manual_cookie_missing);
+        }
+        assert_eq!(
+            routed(ProviderId::Cursor, "off", SourceMode::Web).source_mode,
+            SourceMode::Web
+        );
+    }
+
+    #[test]
+    fn claude_keeps_its_automatic_chain_whatever_the_cookie_source() {
+        for source in ["manual", "off", "auto"] {
+            assert_eq!(
+                routed(ProviderId::Claude, source, SourceMode::Auto).source_mode,
+                SourceMode::Auto
+            );
+        }
+    }
 }

@@ -90,6 +90,7 @@ impl GeminiApi {
         let mut usage = UsageSnapshot::new(primary);
         if let Some(ms) = model_specific {
             usage = usage.with_model_specific(ms);
+            usage.model_specific_label = Some("Flash".to_string());
         }
         if let Some(e) = email {
             usage = usage.with_email(e);

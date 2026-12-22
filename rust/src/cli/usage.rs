@@ -227,6 +227,9 @@ struct UsageCommand {
     /// `CLIRenderer.computePace(weeklyWorkDays:)`).
     weekly_work_days: Option<u8>,
     ctx: FetchContext,
+    /// With several providers each has answered by then or gets an error row.
+    /// A single one keeps its time: the app's check waits 90 s (vibetv#786).
+    deadline: Option<tokio::time::Instant>,
     /// The user shares the app's usage with the CLI
     /// ([crate::cli_usage_cache::cli_opted_in]).
     app_cache_opted_in: bool,
@@ -269,6 +272,9 @@ impl UsageCommand {
             );
         }
 
+        let deadline = (providers.len() > 1)
+            .then(|| tokio::time::Instant::now() + fetch_helpers::COMMAND_DEADLINE);
+
         Ok(Self {
             format,
             providers,
@@ -280,6 +286,7 @@ impl UsageCommand {
             all_accounts: args.all_accounts,
             weekly_work_days: None,
             ctx: build_usage_fetch_context(&args, source_mode),
+            deadline,
             app_cache_opted_in: false,
             app_cache_path: None,
         })

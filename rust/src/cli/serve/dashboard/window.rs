@@ -51,6 +51,6 @@ pub(super) fn make_window_with_known(
         remaining_percent: (100.0 - used).clamp(0.0, 100.0),
         reset_at: window.resets_at,
         idle,
-        usage_known,
+        usage_known: usage_known && !window.is_informational,
     }
 }

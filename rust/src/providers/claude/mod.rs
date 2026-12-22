@@ -144,6 +144,13 @@ pub const CLOUDFLARE_CHALLENGE_MESSAGE: &str = concat!(
     "(Usage credits balance will be unavailable), or try a different network."
 );
 
+/// The same challenge for an added account, which has no Claude Usage source
+/// to switch. No sign-in or OAuth wording: re-authenticating cannot help.
+pub const ISOLATED_CLOUDFLARE_CHALLENGE_MESSAGE: &str = concat!(
+    "claude.ai is blocking this request with a Cloudflare challenge, often caused by ",
+    "a VPN or datacenter network. Try again on a different network."
+);
+
 /// Page that signs the browser in to claude.ai, restoring the session the Web
 /// source reads (Issue #640 item 8).
 pub const CLAUDE_BROWSER_SIGN_IN_URL: &str = "https://claude.ai/login";
@@ -358,7 +365,9 @@ fn last_good_failure_policy_for_error(error: &str) -> LastGoodFailurePolicy {
     {
         return LastGoodFailurePolicy::Replace;
     }
-    if lower.contains(&CLOUDFLARE_CHALLENGE_MESSAGE.to_ascii_lowercase()) {
+    if lower.contains(&CLOUDFLARE_CHALLENGE_MESSAGE.to_ascii_lowercase())
+        || lower.contains(&ISOLATED_CLOUDFLARE_CHALLENGE_MESSAGE.to_ascii_lowercase())
+    {
         return LastGoodFailurePolicy::PreserveOnceThenSurface;
     }
     if lower.contains("parse error")
@@ -417,6 +426,18 @@ impl Provider for ClaudeProvider {
         // Budget clock for the shell's per-provider timeout; see `cli_retry_timeout`.
         let started = Instant::now();
         match ctx.source_mode {
+            // An added account is its own claude.ai login: its cookie answers
+            // or its error shows, never the Claude Code login of this computer.
+            SourceMode::Auto if ctx.token_account_isolated => self
+                .fetch_via_web(ctx)
+                .await
+                .map(auto_precision::finish_auto_result)
+                .map_err(|error| match error {
+                    ProviderError::Other(message) if message == CLOUDFLARE_CHALLENGE_MESSAGE => {
+                        ProviderError::Other(ISOLATED_CLOUDFLARE_CHALLENGE_MESSAGE.to_string())
+                    }
+                    error => error,
+                }),
             SourceMode::Auto => self
                 .fetch_via_auto(ctx, started)
                 .await
@@ -496,7 +517,8 @@ impl ClaudeProvider {
         // The browser can be signed in to another claude.ai account than
         // Claude Code, and its numbers then belong to that account (see
         // `claude_code_answers_first`).
-        let claude_code_signed_in = claude_code_answers_first(ctx, oauth::has_stored_credentials());
+        let stored_login = oauth::has_stored_credentials();
+        let claude_code_signed_in = claude_code_answers_first(ctx, stored_login);
         if !claude_code_signed_in
             && let Some(result) =
                 record_auto_source(&mut failures, "Web", self.fetch_via_web(ctx).await)?
@@ -524,7 +546,13 @@ impl ClaudeProvider {
             return Ok(cached);
         }
 
-        let cli_result = self.fetch_via_cli(ctx, started).await;
+        // Without a Claude Code login the CLI only prints its sign-in prompt, but
+        // its probe takes 50 to 75 s to find that out (VibeTV-shop/vibetv#1348).
+        let cli_result = if cli_probe_can_answer(ctx, stored_login) {
+            self.fetch_via_cli(ctx, started).await
+        } else {
+            Err(ProviderError::AuthRequired)
+        };
         if let Some(cached) = stale_cli_result_on_probe_timeout(&cli_result) {
             tracing::debug!("Claude CLI probe timed out; returning stale cached CLI result");
             return Ok(cached);
@@ -585,7 +613,9 @@ impl ClaudeProvider {
         // the stored cookie (usually an earlier browser import). The desktop
         // session replaces it so a desktop account switch is followed on the
         // next refresh; the Manual source never reaches this branch.
-        if desktop_cookies::selected(&crate::settings::Settings::load()) {
+        if !ctx.token_account_isolated
+            && desktop_cookies::selected(&crate::settings::Settings::load())
+        {
             tracing::debug!("Using the Claude desktop app cookie store");
             let cookie_header = desktop_cookies::session_cookie_header()?;
             return self
@@ -832,6 +862,12 @@ fn stale_cli_result_on_probe_timeout(
 fn claude_code_answers_first(ctx: &FetchContext, stored_login: bool) -> bool {
     ctx.manual_cookie_header.is_none()
         && (stored_login || ctx.api_key.as_deref().is_some_and(|t| !t.trim().is_empty()))
+}
+
+/// The CLI probe can only answer while Claude Code is signed in (a stored login
+/// or a token in the context); signed out it is skipped, not run.
+fn cli_probe_can_answer(ctx: &FetchContext, stored_login: bool) -> bool {
+    stored_login || ctx.api_key.as_deref().is_some_and(|t| !t.trim().is_empty())
 }
 
 fn claude_auto_fetch_error(failures: Vec<(&'static str, ProviderError)>) -> ProviderError {

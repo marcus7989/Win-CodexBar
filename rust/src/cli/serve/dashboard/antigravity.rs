@@ -33,7 +33,8 @@ pub(super) fn quota_summary_windows(
         ));
     }
     if let Some(model) = &usage.model_specific {
-        windows.push(make_window_with_idle("model", "Model", model, false));
+        let label = usage.model_specific_label.as_deref().unwrap_or("Model");
+        windows.push(make_window_with_idle("model", label, model, false));
     }
     if let Some(tertiary) = &usage.tertiary {
         windows.push(make_window_with_idle(
