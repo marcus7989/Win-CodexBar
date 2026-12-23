@@ -3,6 +3,31 @@ use super::*;
 const TOKEN: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 #[test]
+fn browser_sign_ins_off_skips_chrome_before_profile_lookup() {
+    let root = tempfile::tempdir().unwrap();
+    crate::browser::leveldb::write_local_storage(
+        &root.path().join("Default"),
+        PLATFORM_ORIGIN,
+        TOKEN_KEY,
+        TOKEN,
+    );
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::DeepSeek, "auto");
+    let sessions = import_from(&settings, || Some(root.path().to_owned())).unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, "chrome:Default");
+    assert!(sessions[0].token == TOKEN);
+
+    settings.set_cookie_source(ProviderId::DeepSeek, "off");
+    assert!(
+        import_from(&settings, || panic!(
+            "profile lookup with browser sign-ins off"
+        ))
+        .is_none()
+    );
+}
+
+#[test]
 fn extracts_token_from_json_object_fields() {
     for field in ["value", "token", "access_token", "accessToken", "userToken"] {
         let raw = format!(r#"{{"{field}":"{TOKEN}","__version":"0"}}"#);

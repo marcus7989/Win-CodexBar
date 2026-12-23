@@ -10,6 +10,8 @@ use serde_json::Value;
 
 use crate::browser::detection::{BrowserDetector, BrowserType};
 use crate::browser::leveldb::local_storage::{local_storage_dir, read_local_storage_entries};
+use crate::core::ProviderId;
+use crate::settings::Settings;
 
 const PLATFORM_ORIGIN: &str = "https://platform.deepseek.com";
 const TOKEN_KEY: &str = "userToken";
@@ -80,15 +82,32 @@ pub(super) fn canonical_profile_id(raw: &str) -> String {
 
 /// Read the DeepSeek session token of every Chrome profile that has one.
 ///
+/// None means browser reads are disabled. An empty list means no session was found.
 /// Blocking: reads LevelDB files from disk. Never logs token values.
-pub(super) fn import_tokens() -> Vec<TokenInfo> {
-    let Some(chrome) = BrowserDetector::detect(BrowserType::Chrome) else {
-        tracing::debug!("deepseek chrome session: Chrome profiles not found");
-        return Vec::new();
-    };
+pub(super) fn import_tokens() -> Option<Vec<TokenInfo>> {
+    let settings = Settings::load_from_path(Settings::settings_path().as_deref());
+    import_from(&settings, || {
+        BrowserDetector::get_user_data_dir(BrowserType::Chrome)
+    })
+}
 
+fn import_from(
+    settings: &Settings,
+    profile_root: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Option<Vec<TokenInfo>> {
+    if settings.load_state.is_unreadable_file()
+        || settings
+            .cookie_source(ProviderId::DeepSeek)
+            .trim()
+            .eq_ignore_ascii_case("off")
+    {
+        return None;
+    }
+    let Some(root) = profile_root() else {
+        return Some(Vec::new());
+    };
     let mut tokens = Vec::new();
-    for profile in &chrome.profiles {
+    for profile in BrowserDetector::detect_chromium_profiles(&root) {
         let id = format!("chrome:{}", profile.name);
         let dir = local_storage_dir(&profile.path);
         let entries = match read_local_storage_entries(&dir, PLATFORM_ORIGIN) {
@@ -114,7 +133,7 @@ pub(super) fn import_tokens() -> Vec<TokenInfo> {
         });
     }
     tokens.sort_by(|a, b| a.id.cmp(&b.id));
-    tokens
+    Some(tokens)
 }
 
 /// Extract the token from a `userToken` value: a JSON object carrying the

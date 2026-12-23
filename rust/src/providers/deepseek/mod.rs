@@ -219,9 +219,12 @@ impl DeepSeekProvider {
         let selection = chrome_session::ProfileSelection::from_env();
         let client = self.client.clone();
         let resolution = tokio::time::timeout(CHROME_SESSION_DEADLINE, async {
-            let candidates = tokio::task::spawn_blocking(chrome_session::import_tokens)
-                .await
-                .unwrap_or_default();
+            let candidates = match tokio::task::spawn_blocking(chrome_session::import_tokens).await
+            {
+                Ok(Some(tokens)) => tokens,
+                Ok(None) => return session_resolver::Resolution::Disabled,
+                Err(_) => Vec::new(),
+            };
             session_resolver::resolve(&candidates, &selection, &CHROME_SESSION_CACHE, |token| {
                 let client = client.clone();
                 async move { platform_balance::fetch_platform_balance(&client, &token).await }
@@ -233,6 +236,7 @@ impl DeepSeekProvider {
         match resolution {
             // A deadline has no attributable session, so it never retains a balance.
             Err(_) => Err(ProviderError::Timeout.with_failure_owner(None)),
+            Ok(session_resolver::Resolution::Disabled) => Err(missing_key),
             Ok(session_resolver::Resolution::Balance { balance, owner }) => Ok(
                 ProviderFetchResult::new(Self::snapshot_from_balance(*balance), "web")
                     .with_last_good_owner(owner),

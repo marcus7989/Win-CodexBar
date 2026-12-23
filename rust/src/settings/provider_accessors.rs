@@ -30,8 +30,21 @@ impl Settings {
         self.provider_configs
             .get(&id)
             .and_then(|c| c.cookie_source.as_deref())
-            .unwrap_or(match id {
+            .unwrap_or_else(|| match id {
+                // Keep "all off" saved before DeepSeek was a target.
+                ProviderId::DeepSeek
+                    if ProviderId::all()
+                        .iter()
+                        .copied()
+                        .filter(|other| *other != id && other.reads_browser_data())
+                        .all(|other| {
+                            self.cookie_source(other).trim().eq_ignore_ascii_case("off")
+                        }) =>
+                {
+                    "off"
+                }
                 ProviderId::Kimi
+                | ProviderId::DeepSeek
                 | ProviderId::Hyper
                 | ProviderId::Groq
                 | ProviderId::Langdock
