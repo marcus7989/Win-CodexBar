@@ -58,7 +58,7 @@ impl Settings {
     /// A missing file is a first run and loads saveable defaults. A file that
     /// exists but cannot be read or parsed loads defaults that refuse to save,
     /// so a later settings change cannot replace it (upstream 0.76.0 #4509).
-    pub(super) fn load_from_path(path: Option<&Path>) -> Self {
+    pub(crate) fn load_from_path(path: Option<&Path>) -> Self {
         let Some(path) = path else {
             return Self::default();
         };

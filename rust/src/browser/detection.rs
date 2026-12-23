@@ -236,7 +236,7 @@ impl BrowserDetector {
     }
 
     /// Get the user data directory for a browser
-    fn get_user_data_dir(browser_type: BrowserType) -> Option<PathBuf> {
+    pub(crate) fn get_user_data_dir(browser_type: BrowserType) -> Option<PathBuf> {
         // In WSL, prefer Windows AppData paths when available
         if wsl::is_wsl()
             && let Some(appdata_local) = wsl::windows_appdata_local()
@@ -282,7 +282,7 @@ impl BrowserDetector {
     }
 
     /// Detect Chromium-based browser profiles
-    pub(super) fn detect_chromium_profiles(user_data_dir: &Path) -> Vec<BrowserProfile> {
+    pub(crate) fn detect_chromium_profiles(user_data_dir: &Path) -> Vec<BrowserProfile> {
         let Ok(entries) = std::fs::read_dir(user_data_dir) else {
             return Vec::new();
         };

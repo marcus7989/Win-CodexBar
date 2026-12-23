@@ -1072,10 +1072,9 @@ fn cookie_source_targets_are_the_providers_with_a_browser_cookie_source() {
     let all = super::cookie_source_targets(" ALL ").unwrap();
     assert!(all.contains(&ProviderId::Claude));
     assert!(all.contains(&ProviderId::HuggingFace));
-    assert!(
-        all.iter()
-            .all(|id| id.cookie_domain().is_some() || *id == ProviderId::HuggingFace)
-    );
+    assert!(all.contains(&ProviderId::DeepSeek));
+    assert!(all.iter().all(|id| id.cookie_domain().is_some()
+        || matches!(id, ProviderId::HuggingFace | ProviderId::DeepSeek)));
     assert_eq!(
         super::cookie_source_targets("huggingface").unwrap(),
         vec![ProviderId::HuggingFace]
@@ -1099,6 +1098,18 @@ fn cookie_source_choice_sets_off_and_auto_and_default_drops_the_saved_choice() {
     let off = cookie_source_state(&settings, &ids);
     assert_eq!(off.browser_cookies, "off");
     assert!(off.providers.iter().all(|p| p.cookie_source == "off"));
+    assert!(off.providers.iter().any(|p| p.provider == "deepseek"));
+
+    // The previous release saved no entry for DeepSeek.
+    settings.clear_cookie_source(ProviderId::DeepSeek);
+    assert_eq!(cookie_source_state(&settings, &ids), off);
+    let deepseek = super::cookie_source_targets("deepseek").unwrap();
+    apply_cookie_source(&mut settings, &deepseek, CookieSourceChoice::Auto);
+    assert_eq!(
+        cookie_source_state(&settings, &ids).browser_cookies,
+        "mixed"
+    );
+    apply_cookie_source(&mut settings, &deepseek, CookieSourceChoice::Off);
 
     apply_cookie_source(
         &mut settings,

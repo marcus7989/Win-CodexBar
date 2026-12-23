@@ -3,6 +3,65 @@
 use super::*;
 use crate::providers::claude::claude_swap::ClaudeSwapAccountSource;
 
+// The exact targets of `config cookie-source all` at v0.70.0-vibetv.24,
+// before DeepSeek was included. Future providers must not change this list.
+const V24_COOKIE_TARGETS: [ProviderId; 51] = {
+    use ProviderId::*;
+    [
+        Codex,
+        Claude,
+        Cursor,
+        Factory,
+        Gemini,
+        Antigravity,
+        MiniMax,
+        Kiro,
+        Augment,
+        OpenCode,
+        Kimi,
+        KimiK2,
+        Amp,
+        Ollama,
+        T3Chat,
+        Alibaba,
+        AlibabaTokenPlan,
+        Perplexity,
+        Abacus,
+        Mistral,
+        OpenCodeGo,
+        Manus,
+        MiMo,
+        CommandCode,
+        Venice,
+        Grok,
+        Groq,
+        HuggingFace,
+        Helmcode,
+        TinyApi,
+        TypeSafe,
+        Zed,
+        Qoder,
+        CodeBuddy,
+        Sakana,
+        LongCat,
+        ZoomMate,
+        QwenCloud,
+        Notion,
+        Xapi,
+        Muse,
+        Replicate,
+        Hyper,
+        Raycast,
+        Langdock,
+        LithosAI,
+        MuseAI,
+        WorkBuddy,
+        Parallel,
+        ClaudePlatform,
+        TraeCn,
+    ]
+};
+
 impl Settings {
     // ── Per-provider configuration accessors ─────────────────────────
     //
@@ -30,8 +89,10 @@ impl Settings {
         self.provider_configs
             .get(&id)
             .and_then(|c| c.cookie_source.as_deref())
-            .unwrap_or(match id {
+            .unwrap_or_else(|| match id {
+                ProviderId::DeepSeek if self.v24_all_off() => "off",
                 ProviderId::Kimi
+                | ProviderId::DeepSeek
                 | ProviderId::Hyper
                 | ProviderId::Groq
                 | ProviderId::Langdock
@@ -47,12 +108,34 @@ impl Settings {
             })
     }
 
+    fn v24_all_off(&self) -> bool {
+        V24_COOKIE_TARGETS.iter().all(|id| {
+            self.provider_config(*id)
+                .and_then(|config| config.cookie_source.as_deref())
+                .is_some_and(|source| source.trim().eq_ignore_ascii_case("off"))
+        })
+    }
+
+    // Remember the inherited choice before changing another provider can erase the evidence.
+    fn keep_deepseek_opt_out(&mut self, id: ProviderId) {
+        if id != ProviderId::DeepSeek
+            && self
+                .provider_config(ProviderId::DeepSeek)
+                .is_none_or(|config| config.cookie_source.is_none())
+            && self.v24_all_off()
+        {
+            self.provider_config_mut(ProviderId::DeepSeek).cookie_source = Some("off".into());
+        }
+    }
+
     pub fn set_cookie_source(&mut self, id: ProviderId, source: impl Into<String>) {
+        self.keep_deepseek_opt_out(id);
         self.provider_config_mut(id).cookie_source = Some(source.into());
     }
 
     /// Drop the saved cookie source of `id`, so it follows its default again.
     pub fn clear_cookie_source(&mut self, id: ProviderId) {
+        self.keep_deepseek_opt_out(id);
         if let Some(config) = self.provider_configs.get_mut(&id) {
             config.cookie_source = None;
         }
@@ -569,5 +652,52 @@ mod saved_browser_cookie_tests {
         assert!(!clears_saved_browser_cookie(ProviderId::Claude, "manual"));
         assert!(!clears_saved_browser_cookie(ProviderId::Claude, "auto"));
         assert!(!clears_saved_browser_cookie(ProviderId::Codex, "off"));
+    }
+
+    fn v24_all_off() -> Settings {
+        let mut old = Settings::default();
+        for id in V24_COOKIE_TARGETS {
+            old.set_cookie_source(id, "off");
+        }
+        old
+    }
+
+    fn reload(settings: &Settings) -> Settings {
+        serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn v24_all_off_survives_enabling_another_provider() {
+        let old = reload(&v24_all_off());
+        assert_eq!(old.cookie_source(ProviderId::DeepSeek), "off");
+        for id in V24_COOKIE_TARGETS {
+            let mut changed = old.clone();
+            changed.set_cookie_source(id, "auto");
+            assert_eq!(changed.cookie_source(ProviderId::DeepSeek), "off");
+            assert_eq!(reload(&changed).cookie_source(ProviderId::DeepSeek), "off");
+        }
+    }
+
+    #[test]
+    fn v24_all_off_survives_resetting_another_provider() {
+        let old = reload(&v24_all_off());
+        for id in V24_COOKIE_TARGETS {
+            let mut changed = old.clone();
+            changed.clear_cookie_source(id);
+            assert_eq!(reload(&changed).cookie_source(ProviderId::DeepSeek), "off");
+        }
+    }
+
+    #[test]
+    fn v24_all_off_needs_every_old_target_and_respects_an_explicit_choice() {
+        let mut old = v24_all_off();
+        old.set_cookie_source(ProviderId::DeepSeek, "auto");
+        assert_eq!(reload(&old).cookie_source(ProviderId::DeepSeek), "auto");
+        old.clear_cookie_source(ProviderId::DeepSeek);
+        for id in V24_COOKIE_TARGETS {
+            let mut partial = old.clone();
+            partial.provider_configs.remove(&id);
+            assert_eq!(partial.cookie_source(ProviderId::DeepSeek), "auto");
+        }
     }
 }

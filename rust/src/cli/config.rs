@@ -103,8 +103,8 @@ pub enum ConfigCommand {
         #[command(flatten)]
         output: ConfigOutputArgs,
     },
-    /// Show or set whether a provider (or every provider with a browser cookie
-    /// source, `all`) may read browser cookies: off, auto, or default (drop the
+    /// Show or set whether a provider (or all supported providers, `all`)
+    /// may read browser sessions: off, auto, or default (drop the
     /// saved choice). Without a value it only reports the current state.
     CookieSource {
         /// Provider CLI name or alias, or `all`
@@ -833,12 +833,6 @@ async fn set_api_key(
     Ok(())
 }
 
-/// Providers that may read a browser: those with a cookie domain, and Hugging
-/// Face, whose optional wallet read takes a browser cookie without one.
-fn reads_browser_cookies(id: ProviderId) -> bool {
-    id.cookie_domain().is_some() || id == ProviderId::HuggingFace
-}
-
 /// The providers `config cookie-source` acts on: `all` is every provider that
 /// may read a browser, otherwise the one provider named.
 fn cookie_source_targets(raw: &str) -> anyhow::Result<Vec<ProviderId>> {
@@ -846,11 +840,11 @@ fn cookie_source_targets(raw: &str) -> anyhow::Result<Vec<ProviderId>> {
         return Ok(ProviderId::all()
             .iter()
             .copied()
-            .filter(|id| reads_browser_cookies(*id))
+            .filter(|id| id.reads_browser_data())
             .collect());
     }
     let id = parse_provider(raw)?;
-    if !reads_browser_cookies(id) {
+    if !id.reads_browser_data() {
         anyhow::bail!("{raw} does not support config cookies.");
     }
     Ok(vec![id])
@@ -905,7 +899,7 @@ fn cookie_source_state(settings: &Settings, ids: &[ProviderId]) -> ConfigCookieS
     ConfigCookieSourceResult {
         browser_cookies,
         providers,
-        config_path: Settings::settings_path().map(|path| path.display().to_string()),
+        config_path: None,
     }
 }
 
@@ -931,8 +925,9 @@ fn cookie_source(
             }
         }
     }
-    let state = cookie_source_state(&settings, &ids);
+    let mut state = cookie_source_state(&settings, &ids);
     if output.is_json() {
+        state.config_path = Settings::settings_path().map(|path| path.display().to_string());
         return output.print_json(&state);
     }
     for provider in &state.providers {

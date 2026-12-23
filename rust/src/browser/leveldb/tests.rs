@@ -682,20 +682,29 @@ fn local_storage_rejects_odd_length_utf16_values() {
     assert!(decode_origin_entries(&entries, "https://a.example").is_empty());
 }
 
-#[test]
-fn read_local_storage_entries_reads_a_profile_directory() {
-    let profile = tempfile::tempdir().unwrap();
-    let dir = local_storage_dir(profile.path());
+pub(crate) fn write_local_storage(profile: &std::path::Path, origin: &str, name: &str, text: &str) {
+    let dir = local_storage_dir(profile);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let key = storage_key("https://www.kimi.ai", &latin1("access_token"));
-    let value = latin1("a.b.c");
+    let key = storage_key(origin, &latin1(name));
+    let value = latin1(text);
     std::fs::write(
         dir.join("000003.log"),
         write_log(&[write_batch(4, &[Op::Put(&key, &value)])]),
     )
     .unwrap();
+}
 
+#[test]
+fn read_local_storage_entries_reads_a_profile_directory() {
+    let profile = tempfile::tempdir().unwrap();
+    write_local_storage(
+        profile.path(),
+        "https://www.kimi.ai",
+        "access_token",
+        "a.b.c",
+    );
+    let dir = local_storage_dir(profile.path());
     assert_eq!(
         read_local_storage_entries(&dir, "https://www.kimi.ai").unwrap(),
         vec![LocalStorageEntry {

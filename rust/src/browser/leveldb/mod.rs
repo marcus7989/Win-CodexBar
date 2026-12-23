@@ -29,6 +29,8 @@ mod varint;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::write_local_storage;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

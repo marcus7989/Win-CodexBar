@@ -44,6 +44,8 @@ struct Outcome {
 /// Result of resolving the selected Chrome session.
 #[derive(Debug)]
 pub(super) enum Resolution {
+    /// Browser sign-ins are off. Do not suggest signing in to Chrome.
+    Disabled,
     Balance {
         balance: Box<BalanceResponse>,
         owner: Option<LastGoodOwner>,

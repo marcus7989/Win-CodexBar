@@ -173,6 +173,11 @@ impl ProviderId {
         self.spec().cookie_domain
     }
 
+    /// The Hugging Face wallet and DeepSeek's Chrome session have no cookie domain.
+    pub(crate) fn reads_browser_data(self) -> bool {
+        self.cookie_domain().is_some() || matches!(self, Self::HuggingFace | Self::DeepSeek)
+    }
+
     /// A desktop app cookie store the user can pick as a cookie source for
     /// this provider only. Generic browser scans never include it.
     pub fn app_cookie_store(&self) -> Option<crate::browser::detection::BrowserType> {
