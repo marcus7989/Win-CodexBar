@@ -39,8 +39,8 @@ use admin_api::ClaudeAdminApiFetcher;
 use cli_binary::detect_claude_version;
 pub use cli_binary::locate_claude_binary;
 use cli_probe::{
-    claude_cli_error_from_output, fetch_claude_cli_usage_text, redacted_probe_screen,
-    resolve_claude_cli_path,
+    claude_cli_error_from_output, claude_login_fingerprint, fetch_claude_cli_usage_text,
+    redacted_probe_screen, resolve_claude_cli_path,
 };
 #[cfg(test)]
 use cli_reset::parse_claude_reset_date_in_system_zone;
@@ -528,11 +528,19 @@ impl ClaudeProvider {
         }
 
         // Upstream 0.50.1 #2516: track whether OAuth failed with a revocation.
+        let login = claude_login_fingerprint();
         let oauth_result = self.fetch_via_oauth(ctx).await;
         let use_cli_cache = oauth_result
             .as_ref()
             .err()
             .is_some_and(oauth_failure_uses_cli_cache);
+        // Claude Code uses the same login, so its `/usage` screen cannot answer
+        // after a rejection either, unless it renewed the login just now.
+        let login_rejected = oauth_result
+            .as_ref()
+            .err()
+            .is_some_and(oauth::is_login_rejected_error)
+            && claude_login_fingerprint() == login;
         if let Some(result) = record_auto_source(&mut failures, "OAuth", oauth_result)? {
             return Ok(live_auto_success(result));
         }
@@ -549,7 +557,7 @@ impl ClaudeProvider {
 
         // Without a Claude Code login the CLI only prints its sign-in prompt, but
         // its probe takes 50 to 75 s to find that out (VibeTV-shop/vibetv#1348).
-        let cli_result = if cli_probe_can_answer(ctx, stored_login) {
+        let cli_result = if cli_probe_can_answer(ctx, stored_login) && !login_rejected {
             self.fetch_via_cli(ctx, started).await
         } else {
             Err(ProviderError::AuthRequired)

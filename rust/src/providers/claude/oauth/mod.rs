@@ -400,6 +400,11 @@ fn terminal_refresh_message() -> String {
         .to_string()
 }
 
+/// Whether the server rejected the stored refresh token for good.
+pub(super) fn is_login_rejected_error(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::OAuth(message) if *message == terminal_refresh_message())
+}
+
 /// User-facing message while a transient refresh failure is cooling down.
 fn refresh_cooldown_message() -> String {
     "Claude OAuth token expired and token refresh is cooling down after a failed \

@@ -684,6 +684,22 @@ fn backoff_kinds_have_distinct_user_messages() {
 }
 
 #[test]
+fn only_a_rejected_refresh_token_counts_as_a_rejected_login() {
+    let rejected = ProviderError::OAuth(super::terminal_refresh_message());
+    assert!(super::is_login_rejected_error(&rejected));
+    // Claude Code may still answer after each of these.
+    for error in [
+        ProviderError::OAuthTransient(super::refresh_cooldown_message()),
+        ProviderError::OAuth("API error 500: busy".to_string()),
+        ProviderError::OAuthExpired("OAuth token expired.".to_string()),
+        ProviderError::OAuthRevoked("OAuth token was revoked.".to_string()),
+        ProviderError::AuthRequired,
+    ] {
+        assert!(!super::is_login_rejected_error(&error), "{error}");
+    }
+}
+
+#[test]
 fn missing_user_profile_scope_recommends_a_usable_credential_source() {
     let recovery = super::ClaudeOAuthFetcher::scope_recovery_message();
     assert!(recovery.contains("Claude Code sign-in"), "{recovery}");

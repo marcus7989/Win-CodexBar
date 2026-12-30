@@ -62,7 +62,7 @@ pub(super) fn store_cached_probe_output(probe_dir: &std::path::Path, login: &str
 /// credential: the location, size and modification time of Claude Code's
 /// `.credentials.json`, which every login, token refresh and account switch
 /// rewrites. Without a credentials file a probe screen is never shared.
-fn claude_login_fingerprint() -> Option<String> {
+pub(super) fn claude_login_fingerprint() -> Option<String> {
     let credentials = accounts::config_dir().ok()?.join(".credentials.json");
     login_fingerprint_at(&credentials)
 }
