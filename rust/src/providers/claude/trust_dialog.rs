@@ -23,10 +23,10 @@ pub(super) const TRUST_RESPONDER: ScreenResponder = ScreenResponder {
 /// confirm hint is drawn and one option row has the focus marker.
 fn read_trust_dialog(raw_screen: &str) -> ScreenReading {
     let screen = cli_screen::render(raw_screen, true).to_lowercase();
-    let Some(question) = screen
-        .lines()
-        .position(|line| line.contains("quick safety check"))
-    else {
+    // Claude Code 2.1.353 asks "Trust this folder?" instead.
+    let Some(question) = screen.lines().position(|line| {
+        line.contains("quick safety check") || line.contains("trust this folder?")
+    }) else {
         return ScreenReading::Absent;
     };
     // Only the dialog's own lines: after the question, up to the confirm hint.
@@ -72,10 +72,13 @@ fn has_focus_marker(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cli_text::is_workspace_trust_prompt;
     use super::*;
 
     const FOCUS_ON_NO: &str = "\x1b[2J\x1b[H Accessing workspace:\r\n\r\n C:/probe\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n\x1b[36m \u{276f} No, exit\x1b[39m\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
     const FOCUS_ON_YES: &str = "Accessing workspace:\r\n\r\nC:/probe\r\n\r\nQuick safety check: Is this a project you created or one you trust?\r\n\r\n\u{276f} 1. Yes, I trust this folder\r\n  2. No, exit\r\n\r\nEnter to confirm \u{b7} Esc to cancel\r\n";
+    // Since 2.1.353.
+    const TRUST_THIS_FOLDER: &str = " Trust this folder?\r\n C:/probe\r\n Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions\r\n \u{276f} No, exit\r\n   Yes, I trust this folder\r\n enter to confirm \u{b7} esc to cancel\r\n";
     // 2.1.293 skips blanks with absolute column jumps (CSI n G).
     const COLUMN_JUMPS: &str = "Quick\x1b[7Gsafety\x1b[14Gcheck: you trust this\r\n\x1b[1G\u{276f}\x1b[3GNo,\x1b[7Gexit\r\n\x1b[3GYes,\x1b[8GI\x1b[10Gtrust\x1b[16Gthis\x1b[21Gfolder\r\nEnter to confirm";
     const THREE_OPTIONS_FOCUS_FIRST: &str = "Quick safety check: Is this a project you trust?\r\n\r\n\u{276f} Open read-only\r\n  Yes, I trust this folder\r\n  No, exit\r\n\r\nEnter to confirm \u{b7} Esc to cancel\r\n";
@@ -91,6 +94,15 @@ mod tests {
     #[test]
     fn focus_on_no_moves_down_before_enter() {
         assert_eq!(answer(FOCUS_ON_NO), Some(vec![DOWN, ENTER]));
+    }
+
+    #[test]
+    fn both_question_wordings_are_recognised_and_answered() {
+        for screen in [FOCUS_ON_NO, TRUST_THIS_FOLDER] {
+            let rendered = cli_screen::render(screen, true).to_lowercase();
+            assert!(is_workspace_trust_prompt(&rendered), "{rendered}");
+            assert_eq!(answer(screen), Some(vec![DOWN, ENTER]));
+        }
     }
 
     #[test]

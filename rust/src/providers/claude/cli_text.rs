@@ -16,9 +16,7 @@ pub(super) fn is_non_interactive_slash_command_response(text: &str) -> bool {
 }
 
 pub(super) fn is_workspace_trust_prompt(text: &str) -> bool {
-    text.contains("quick safety check")
-        && text.contains("trust this folder")
-        && text.contains("yes, i trust this folder")
+    text.contains("yes, i trust this folder")
 }
 
 /// Heading of the usage-insights list that follows the quota rows in Claude
